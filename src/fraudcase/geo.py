@@ -1,25 +1,20 @@
-"""Distance / implied-speed features.
+"""Distance and implied-speed features.
 
-Design choices (assumptions an analyst may challenge):
-  * Great-circle (haversine) distance. Real travel is longer, so the implied speed
-    is a LOWER bound on how fast the person had to move.
-  * "Previous transaction" = the customer's previous transaction WITH A VALID
-    location. A row with an invalid GPS value is skipped as a reference point and
-    gets no speed itself; the comparison row id is recorded so nothing is hidden.
-  * An impossible speed flags a PAIR of transactions. It says the two were not made
-    by the same person in the same place - it does NOT say which one is fraud.
+The implied speed uses great-circle distance, so it is a lower bound on how fast
+someone had to move. An impossible speed flags a PAIR of transactions; it does
+not say which side of the pair is fraud.
 """
 from __future__ import annotations
 
 import math
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 EARTH_RADIUS_KM = 6371.0088
-
-# Thresholds (km/h) on the straight-line lower bound.
-GROUND_MAX_KMH = 150   # above this you need to fly
-FLIGHT_MAX_KMH = 1000  # above this even a direct jet (~850-950 km/h cruise) can't do it
+GROUND_MAX_KMH = 150   # above this the trip needs a flight
+FLIGHT_MAX_KMH = 1000  # above this even a direct jet cannot make it
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -49,9 +44,11 @@ def speed_band(speed_kmh: float | None) -> str:
 
 
 def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
-    """Expects columns: transaction_id, customer, time (datetime), latitude,
-    longitude, location_valid. Returns a copy with prev_ref_txn, hours_since_prev,
-    distance_km, speed_kmh, speed_band."""
+    """Compare each row with the customer's previous row that has a valid location.
+
+    Needs: transaction_id, customer, time, latitude, longitude, location_valid.
+    Adds: prev_ref_txn, hours_since_prev, distance_km, speed_kmh, speed_band.
+    """
     out = tx.sort_values(["customer", "time", "transaction_id"]).copy()
     cols = {c: [] for c in ["prev_ref_txn", "hours_since_prev", "distance_km", "speed_kmh", "speed_band"]}
 
@@ -59,7 +56,7 @@ def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
     for _, r in out.iterrows():
         ref = last.get(r["customer"])
         if not r["location_valid"]:
-            vals = (ref["transaction_id"] if ref is not None else None, None, None, None, "n/a (invalid location)")
+            vals = (None, None, None, None, "n/a (invalid location)")
         elif ref is None:
             vals = (None, None, None, None, "n/a (first txn)")
         else:
@@ -79,10 +76,43 @@ def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
 
 
 def approx_solar_local_time(time_gmt7: pd.Timestamp, lon: float):
-    """Rough local clock time = UTC + longitude/15 h. Solar time, NOT legal time
-    zone (no DST, no political borders) - good to +-1-2 h, enough to tell
-    'evening' from 'morning'. Returns None if longitude is invalid."""
+    """UTC + lon/15 h. Solar time, not legal time (no DST or zone borders)."""
     if not (-180 <= lon <= 180):
         return None
-    utc = time_gmt7 - pd.Timedelta(hours=7)
-    return utc + pd.Timedelta(hours=lon / 15)
+    return time_gmt7 - pd.Timedelta(hours=7) + pd.Timedelta(hours=lon / 15)
+
+
+# Hand-built gazetteer for the places that appear in this dataset (name, lat, lon, IANA zone).
+# Used for context only: a coordinate is matched to the nearest place within PLACE_MATCH_KM.
+REFERENCE_PLACES = [
+    ("Ho Chi Minh City, VN", 10.7769, 106.7009, "Asia/Ho_Chi_Minh"),
+    ("Hanoi, VN", 21.0285, 105.8542, "Asia/Ho_Chi_Minh"),
+    ("Hai Phong, VN", 20.8449, 106.6881, "Asia/Ho_Chi_Minh"),
+    ("Singapore (Changi Airport)", 1.3644, 103.9915, "Asia/Singapore"),
+    ("Tokyo, JP", 35.6762, 139.6503, "Asia/Tokyo"),
+    ("Washington, DC, US", 38.8977, -77.0365, "America/New_York"),
+    ("Melbourne, AU", -37.8136, 144.9631, "Australia/Melbourne"),
+    ("Vinnytsia region, UA", 49.2331, 28.4682, "Europe/Kiev"),
+]
+PLACE_MATCH_KM = 100
+GMT7 = timezone(timedelta(hours=7))
+
+
+def estimate_place(lat: float, lon: float) -> tuple[str | None, str | None, float]:
+    """Nearest reference place -> (name, IANA zone, km away); name/zone are None beyond PLACE_MATCH_KM."""
+    best = min(REFERENCE_PLACES, key=lambda p: haversine_km(lat, lon, p[1], p[2]))
+    km = round(haversine_km(lat, lon, best[1], best[2]), 1)
+    if km > PLACE_MATCH_KM:
+        return None, None, km
+    return best[0], best[3], km
+
+
+def estimate_local_time(time_gmt7: pd.Timestamp, lat: float, lon: float) -> tuple[str, str]:
+    """-> (local time 'MM-DD HH:MM ZZZ', basis). Legal time if a place matches, else solar time."""
+    _, tz, _ = estimate_place(lat, lon)
+    if tz:
+        local = time_gmt7.to_pydatetime().replace(tzinfo=GMT7).astimezone(ZoneInfo(tz))
+        offset = local.utcoffset().total_seconds() / 3600
+        return f"{local:%m-%d %H:%M} UTC{offset:+g}", f"time zone {tz}"
+    solar = approx_solar_local_time(time_gmt7, lon)
+    return f"{solar:%m-%d %H:%M} solar (UTC{lon / 15:+.1f})", "solar (no reference place)"
