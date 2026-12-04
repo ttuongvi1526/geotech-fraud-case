@@ -1,12 +1,8 @@
-"""Data-quality checks for the GeoTech transaction table.
+"""Field-level data-quality checks.
 
-Two severities, on purpose:
-  * ERROR   - the value cannot be true (e.g. latitude -92). The field must not be
-              used as evidence; it is a recording problem, not a fraud signal.
-  * WARNING - the value is possible but unusual (e.g. an IP ending in .0). It is
-              kept, but an analyst should not lean on it without checking.
-
-Every check is a small pure function so it can be unit-tested on its own.
+ERROR   - the value cannot be true (e.g. latitude -92). It is excluded from all
+          evidence, distance/speed maths and cross-customer linking.
+WARNING - the value is possible but unusual. It is kept but not relied on.
 """
 from __future__ import annotations
 
@@ -49,7 +45,6 @@ def is_valid_longitude(lon) -> bool:
 
 
 def check_ip(ip) -> list[Issue]:
-    """IPv4/IPv6 syntax check. 156.33.341.9 fails (octet 341 > 255)."""
     if not isinstance(ip, str) or not ip.strip():
         return [Issue("ERROR", "ip_address", "missing")]
     try:
@@ -58,15 +53,15 @@ def check_ip(ip) -> list[Issue]:
         return [Issue("ERROR", "ip_address", f"'{ip}' is not a valid IP address")]
     issues = []
     if addr.is_private or addr.is_loopback or addr.is_reserved or addr.is_unspecified:
-        issues.append(Issue("WARNING", "ip_address", f"{ip} is private/reserved, not a public internet address"))
+        issues.append(Issue("WARNING", "ip_address", f"{ip} is private/reserved"))
     if addr.version == 4 and ip.strip().split(".")[-1] in {"0", "255"}:
-        # Valid in large subnets, but .0/.255 are network/broadcast addresses in a /24.
-        issues.append(Issue("WARNING", "ip_address", f"{ip} ends in .0/.255 (unusual for a client host)"))
+        # Network/broadcast address in a /24; unusual for a client host.
+        issues.append(Issue("WARNING", "ip_address", f"{ip} ends in .0/.255"))
     return issues
 
 
 def device_id_format(device_id) -> str:
-    """'mac' (AA:BB:..), 'uuid' (iOS-style vendor id) or 'unknown'."""
+    """Return 'mac', 'uuid' or 'unknown'."""
     if not isinstance(device_id, str):
         return "unknown"
     d = device_id.strip()
@@ -84,7 +79,7 @@ def check_location(lat, lon) -> list[Issue]:
     if not is_valid_longitude(lon):
         issues.append(Issue("ERROR", "longitude", f"{lon} outside [-180, 180]"))
     if not issues and float(lat) == 0.0 and float(lon) == 0.0:
-        issues.append(Issue("WARNING", "location", "(0, 0) 'null island' - usually a missing GPS fix"))
+        issues.append(Issue("WARNING", "location", "(0, 0) usually means a missing GPS fix"))
     return issues
 
 
@@ -93,8 +88,7 @@ def check_row(row: pd.Series, known_customers: set[str] | None = None) -> list[I
     issues += check_location(row.get("latitude"), row.get("longitude"))
     issues += check_ip(row.get("ip_address"))
 
-    fmt = device_id_format(row.get("device_id"))
-    if fmt == "unknown":
+    if device_id_format(row.get("device_id")) == "unknown":
         issues.append(Issue("ERROR", "device_id", f"'{row.get('device_id')}' is neither a MAC nor a UUID"))
 
     if pd.isna(pd.to_datetime(row.get("time_gmt7"), errors="coerce")):
@@ -110,17 +104,21 @@ def check_row(row: pd.Series, known_customers: set[str] | None = None) -> list[I
 
 
 def add_quality_flags(tx: pd.DataFrame, customers: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Append dq_errors / dq_warnings text columns plus usable-field booleans."""
+    """Add dq_* text columns and per-field usability booleans."""
     known = set(customers["customer"]) if customers is not None else None
     out = tx.copy()
-    all_issues = out.apply(lambda r: check_row(r, known), axis=1)
-    out["dq_errors"] = all_issues.apply(lambda xs: "; ".join(str(i) for i in xs if i.severity == "ERROR"))
-    out["dq_warnings"] = all_issues.apply(lambda xs: "; ".join(str(i) for i in xs if i.severity == "WARNING"))
+    issues = out.apply(lambda r: check_row(r, known), axis=1)
+
+    def _join(xs, sev, attr):
+        return "; ".join(str(i) if attr is None else getattr(i, attr) for i in xs if i.severity == sev)
+
+    out["dq_errors"] = issues.apply(_join, args=("ERROR", None))
+    out["dq_warnings"] = issues.apply(_join, args=("WARNING", None))
+    out["dq_error_fields"] = issues.apply(_join, args=("ERROR", "field"))
     out["location_valid"] = out.apply(
         lambda r: is_valid_latitude(r["latitude"]) and is_valid_longitude(r["longitude"]), axis=1
     )
-    out["ip_valid"] = out["ip_address"].apply(
-        lambda ip: not any(i.severity == "ERROR" for i in check_ip(ip))
-    )
+    out["ip_valid"] = out["ip_address"].apply(lambda ip: not any(i.severity == "ERROR" for i in check_ip(ip)))
     out["device_format"] = out["device_id"].apply(device_id_format)
+    out["device_valid"] = out["device_format"] != "unknown"
     return out
