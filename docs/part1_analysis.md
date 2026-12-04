@@ -1,95 +1,178 @@
 # Part 1 – Read the evidence
 
-> Working draft. All numbers come from `python -m fraudcase.analyze` (→ `output/part1_features.csv`) and `python -m fraudcase.run_sql`. Raw files in `data/` are never modified.
+Numbers come from `python -m fraudcase.analyze` (full table: `output/part1_features.csv`) and `python -m fraudcase.run_sql`. `data/` is never modified. The reasons behind the judgment calls are in [`judgment_notes.md`](judgment_notes.md).
 
-## 0. How I approached it
+## 1. Method
 
-1. **Question the data first.** Each field gets one of three labels: *valid*, *ERROR* (cannot be true, so it is never used as evidence) or *WARNING* (possible but odd). A data error is a recording problem, not a fraud signal.
-2. **Per-customer travel.** Haversine distance and implied speed from the customer's *previous transaction with a valid location*. Straight-line distance gives a **lower bound** on the speed needed.
-3. **Cross-account links.** Shared device (SQL), shared exact IP, shared IP /16 prefix.
-4. **Only then verdicts.** I weight evidence by how hard it is to fake or how often it happens by coincidence: device shared across accounts > exact IP > IP prefix > GPS > hour of day.
+1. **Validate before trusting.** Each value is valid, **ERROR** (cannot be true) or WARNING (odd but possible). ERROR values are removed from evidence, distance maths and linking, in both Python and SQL.
+2. **Screen.** `baseline_candidate` means usual device, home city and no flag. Everything else is `needs_investigation`. This is triage to reduce workload, not a safety verdict: a fraudster who copies the usual device and location would pass it.
+3. **Physical check.** Distance and implied speed from the previous transaction with a valid location.
+4. **Link check.** Device, exact IP and IP /24 shared across customers, or a new device reused within one customer.
+5. **Verdict.** Weigh independent lines of evidence (Section 4).
 
-**Key rule I applied throughout:** an impossible speed flags a *pair* of transactions. It shows they were not made by the same person in the same place. It does **not** show which one is fraud. Three rows are flagged IMPOSSIBLE (#3, #9, #21), and #21 is almost certainly legitimate.
+## 2. Data quality
 
-## 1. Data-quality findings
-
-| Row | Field | Finding | Severity | Effect on verdict |
-|---|---|---|---|---|
-| #7 | latitude −92.25 | Outside [−90, 90]. Swapping lat/lon does not help (lon would be −92 and lat −12.6, which is open ocean). | ERROR | Location unusable, so no distance or speed. The verdict drops from "probably fraud" to **can't tell (lean fraud)**. |
-| #9 | IP 156.33.**341**.9 | Octet > 255. | ERROR | IP unusable. This error is exactly what makes #9 a *can't tell* (see below). |
-| #3 | IP 13.32.32.0 | Ends in .0. Valid in large subnets, odd for a client. | WARNING | None. I did not rely on it. |
-| #6 | GPS −30.42, −131.57 | Inside the valid range, but in the open South Pacific with no land nearby. The range check **cannot** catch this; I found it by hand. | Plausibility | GPS treated as unreliable or spoofed. The verdict rests on other signals. |
-| #5, #7, #9 | device_id | UUID format (iOS-style vendor ID) while other rows use MAC addresses. Both formats are valid. | Note | One phone can appear as a MAC address in one channel and a UUID in another, so "new device" is a weaker signal for UUID rows. This matters most for #9. |
-| all | time_gmt7 | Recorded in GMT+7 wherever the purchase happened. | Note | Any "unusual hour" claim needs converting first. #17–20 (20:31–20:50 GMT+7) were made around **09:30 in the morning** in Washington (EDT, UTC−4), not in the evening. |
-| several | lat/lon | The same point repeats to six decimals (Minh ×3 in HCMC, Lan ×2 in Hanoi, #17–20 ×4). | Note | The location looks geocoded or snapped to a point rather than raw GPS. I therefore **rejected** "identical coordinates mean GPS spoofing" as a signal. |
-
-`approx_local_time` in the output is *solar* time (UTC + lon/15). It is good enough to tell morning from evening, but it is not legal time-zone time (it ignores DST and borders).
-
-## 2. Verdicts
-
-Confidence is my subjective probability that the verdict is right.
-
-| # | Cust | Verdict | Conf. | Evidence I rely on most |
-|---|---|---|---|---|
-| 1 | Thao | **legit** | 90% | Usual device, home city, Vietnamese IP. The only row that matches her profile. |
-| 2 | Thao | **fraud** | 85% | Device `A8:20…` is the device behind Lan's disputed #20 and Thao's #8. IP is in the 156.33.x pool. GPS (Hai Phong, Vietnam) and speed (15 km/h) look *normal*, so a GPS rule alone would miss it. |
-| 3 | Thao | **fraud** | 85% | New device `BC:3D…`, reused in #10 with a 156.33.x IP. 1,524 km/h from #2, which is impossible. The pair says one of #2/#3 is not Thao, and both are linked to the ring. |
-| 4 | Thao | **fraud** | 65% | New device, Ukraine GPS, 3M (same amount as #3 and #5). **No** device or 156.33 link to the ring. Its exact IP is shared with Minh's #15. Thao's general complaint is the main support. |
-| 5 | Thao | **fraud** | 85% | Washington coordinates 75 m from #3. IP 156.33.241.8. New device. |
-| 6 | Thao | **fraud** | 65% | New device. IP 173.166.175.x (same /16 as #4). GPS in the middle of the ocean, so it is unreliable. |
-| 7 | Thao | **can't tell** (lean fraud) | 55% fraud | Latitude error removes location. No device or IP link. What remains is a new UUID device and the largest luxury purchase so far. |
-| 8 | Thao | **fraud** | 95% | Same device as Lan #17–20, used **in between** Lan's charges (20:31, 20:33, 20:36, *20:42 Thao*, 20:50), 11.5 m apart, IP 156.33.242.x. One operator was switching between two victims' accounts. |
-| 9 | Thao | **can't tell** | ~50/50 | *For legit:* GPS 88 m from her #1 in District 1. *Against:* largest amount (5M), new device (UUID, so a weaker signal), and the corrupted IP still starts with 156.33 like the ring pool (reading a broken value is a guess). The IMPOSSIBLE flag from #8 says nothing about #9, because #8 is already fraud. |
-| 10 | Thao | **fraud** | 85% | Device `BC:3D…` from #3. IP 156.33.241.10. Melbourne, about 07:00 local time (AEST). |
-| 11 | Minh | **legit** | 95% | Usual device, home, Vietnamese IP. |
-| 12 | Minh | **legit** | 85% | Usual device. Singapore Changi is 1,089 km away in 12 h. IP 103.252.200.14 fits "company VPN". |
-| 13 | Minh | **legit** | 80% | Usual device. Tokyo from Singapore at 509 km/h is plausible by air. Same VPN IP as #12, which is consistent: a VPN does not move with you. |
-| 14 | Minh | **legit** | 90% | Home, usual device, Vietnamese IP. |
-| 15 | Minh | **can't tell** (lean legit) | 70% legit | Home GPS, usual device, Netflix-sized amount (260k), no complaint. **But** the exact IP 173.166.164.121 also appears on Thao's fraud #4, and it is *not* the VPN IP he used while travelling (103.252.200.14). |
-| 16 | Lan | **legit** | 95% | Home, usual device, Vietnamese IP. |
-| 17–19 | Lan | **fraud** | 90% | Card testing: 10k, 10k, 20k on Steam within 5 minutes, then 4.8M at Apple 14 minutes later. Same device and IP pool as #20 and Thao's fraud. **Lan did not dispute these.** |
-| 20 | Lan | **fraud** | 95% | Disputed. Device shared with Thao #8. Washington coordinates. |
-| 21 | Lan | **legit** | 90% | Home, usual device, home IP. Its IMPOSSIBLE flag (1,169 km/h from #20) is a **false positive** caused by #20 being fraud. |
-
-**Totals.** Fraud: 2, 3, 4, 5, 6, 8, 10, 17, 18, 19, 20 (11 rows). Can't tell: 7, 9, 15. Legit: 7 rows.
-For Thao, between 18.7M and 27.2M VND of her 28.2M total is likely fraud, depending on how #7 (3.5M) and #9 (5M) resolve.
-
-## 3. Connections
-
-| Link | Customers | Strength | Why |
+| Row | Value | Class | Effect |
 |---|---|---|---|
-| Device `A8:20:66:58:8D:41` on 6 rows (SQL output) | Thao (#2, #8) ↔ Lan (#17–20) | **Strong** | A device ID is hard to share by coincidence. On Sep 19 it switched between the two accounts within 19 minutes at the same spot. |
-| IP pool 156.33.241.x / 242.x, near-sequential | Thao (#2, 5, 8, 10) ↔ Lan (#17–20) | **Strong when combined with the device**, medium alone | A shared proxy or VPN pool can be used by unrelated people. Here it lines up with the device link. |
-| Device `BC:3D…` | Thao #3 ↔ #10 | Strong (within one account) | Ties #3 into the same cluster. |
-| Exact IP 173.166.164.121 | Thao #4 ↔ Minh #15 | **Weak–medium** | One single match. Public VPN, NAT and carrier IPs are shared by many innocent users. Every other signal on Minh's #15 is clean. It still needs explaining, because it is not his observed VPN IP. |
-| 173.166.0.0/16 | Thao #6 ↔ #4 / Minh #15 | Weak | A /16 covers 65k addresses. |
-| Hai Phong (#2 GPS) is 89 km from Hanoi (Lan's home) | Thao ↔ Lan | Very weak, lead only | If the #2 GPS is genuine, the operator may be in northern Vietnam and using US proxies. It is equally possible that GPS was spoofed. **I can't tell** which location is real. |
-| Same month, round amounts | all | Not evidence | Selection effect: GeoTech pulled these three *because* they were flagged in the same month. |
+| #7 | latitude −92.25 | **ERROR** | No location, speed or local time. Too little evidence left, so **can't tell**. |
+| #9 | IP 156.33.**341**.9 | **ERROR** | No IP evidence or link. The readable part of the string is not interpreted. The remaining signals conflict, so **can't tell**. |
+| #3 | IP 13.32.32.0 | WARNING | Kept, not relied on. |
+| #6 | −30.42, −131.57 | Location anomaly | Valid range but open South Pacific. Code cannot detect this. Check how the field is produced before calling it an error or spoofing. |
 
-**Conclusion.** Thao and Lan are victims of the **same operator** (strong). Minh is linked by **one IP only**. The most likely reading is shared infrastructure (a VPN or hosting exit), not account takeover, but I can't rule it out without the IP's owner and Minh's company VPN egress list.
+Two system limitations:
+- **MAC and UUID** device IDs are mixed, so "new device" is weak evidence on its own.
+- **Coordinates repeat** to six decimals, on legit rows too. That suggests geocoded points, so repetition is not used as a spoofing signal.
 
-### Was the bank right to freeze Minh's card?
+## 3. What the numbers show
 
-**No, not as a hard freeze. A softer step was justified.**
-- *Assumption:* the freeze on Sep 12 was triggered by #15 (same date, and its IP probably geolocates outside Vietnam while GPS says HCMC). The data does not say which rule fired.
-- An IP-vs-GPS mismatch is *expected* for a customer the bank knows uses a company VPN. His travel (#12, #13) is physically consistent and uses his usual device.
-- The one real signal, an IP shared with Thao #4, probably wasn't known on Sep 12, since Thao reported later. So the freeze was not based on it.
-- Proportionate response: step-up verification or a call to Minh, plus a check of whether 173.166.164.121 is his company's VPN exit.
-- The bigger failure is elsewhere. The account actually being taken over (Thao) kept being charged until Sep 25, and Lan's was charged on Sep 19. The rule froze the traveller and missed the ring.
+**Screening.** The baseline rows are #1, #11, #14 and #16. I reviewed them and they are legit. The other 17 rows need investigation, including two that have the usual device in the home city:
+- #21, flagged only by the speed pair with #20;
+- #15, flagged only by the IP it shares with Thao.
 
-## 4. What would change my mind / next steps
+**Speed flags a pair, not the fraud.**
 
-- **Ask Thao about #1, #7 and #9 one by one.** Her complaint does not name transactions, so "confirmed fraud" here is my inference.
-- **Ask Lan about #17–19.** Customer disputes undercount fraud: she reported 1 of 5 fraudulent rows.
-- Run IP geolocation and ASN lookups on 156.33.x, 173.166.164.121 and 103.252.200.14 (not possible offline).
-- Ask Minh or his employer for the VPN egress IPs. If 173.166.164.121 is on the list, the Minh link is coincidence. If not, review Minh's account.
-- Pull the source system's raw value for #7 latitude and #9 IP (maybe a typo of 156.33.241.9?) instead of guessing.
-- Search all GeoTech customers for device `A8:20…`, `BC:3D…` and the 156.33.241–242.x pool. There are likely more victims.
+| Pair | Speed | Reading |
+|---|---|---|
+| #2 → #3 (Thao) | 1,524 km/h | Both sides link to the attack cluster |
+| #8 → #9 (Thao) | 1,091 km/h | #8 is fraud on other grounds, so the pair says **nothing** about #9 |
+| #20 → #21 (Lan) | 1,169 km/h | **False positive:** #20 is fraud, #21 is Lan at home |
 
-## 5. Contestable calls (where a reviewer could reasonably disagree)
+A plausible speed does not clear a row either. #2 is in Hai Phong, only 15 km/h from #1.
 
-1. **#4 and #6 as fraud at 65%.** They are not tied to the ring by device or IP. Someone could call them *can't tell*. I leaned fraud because of the new device, the foreign location and Thao's complaint.
-2. **#9 at 50/50.** If you trust GPS more than device novelty, it is legit. If you read the broken IP as 156.33.241.9, it is fraud.
-3. **Using a corrupted value at all.** I mention the 156.33 prefix of #9 but don't let it decide the verdict.
-4. **The speed thresholds** (150 / 1000 km/h) are assumptions. A 509 km/h hop (#13) is plausible only with a direct flight.
-5. **Minh #15 "lean legit".** A stricter analyst would say the shared IP with confirmed fraud outweighs a clean device and GPS, since both of those can be spoofed.
+**Links (valid values only).**
+
+| Link | Rows | Scope |
+|---|---|---|
+| device `A8:20:66:58:8D:41` (SQL) | Thao #2, #8 · Lan #17–20 | cross-customer |
+| IP /24 156.33.242.x | Thao #8 · Lan #17–20 | cross-customer |
+| IP 173.166.164.121 (SQL) | Thao #4 · Minh #15 | cross-customer |
+| device `BC:3D:85:22:19:BC` · IP /24 156.33.241.x | Thao #3, #10 · #2, #5, #10 | within Thao |
+
+These define the **attack cluster**: Thao #2, #3, #5, #8, #10 and Lan #17–20. On Sep 19 device `A8:20…` alternated between accounts (Lan 20:31, 20:33, 20:36 → Thao 20:42 → Lan 20:50), 11.5 m apart. That is one operator working two accounts.
+
+**Place and local time are context only** (Appendix B). Coordinates are matched to a small hand-built list of reference places, and GMT+7 is converted to that place's legal time zone. Two things they make clear:
+- The Washington session (#8, #17–20) took place on a Saturday around **09:30 local time**, not in the evening.
+- Minh's evening at Changi (#12) followed by a morning in Tokyo (#13) fits an overnight flight.
+
+They are not used to decide any verdict. The location field's source is unknown (#6 shows it can be implausible), and time of day is a weak signal.
+
+## 4. How verdicts are decided
+
+**Independent lines of evidence.** Device and IP range count as one line, because they are likely one toolkit.
+- **A. Infrastructure link** to the cluster.
+- **B. Profile deviation:** new device, far from home, unusual amount.
+- **C. Impossible-travel pair.**
+- **D. Behavioural pattern:** card testing, alternating between accounts.
+- **E. Customer report:** a specific dispute is strong; a general complaint is weak.
+
+**Confidence is ordinal, not a probability.**
+- **High:** line A or D applies directly and another line agrees.
+- **Medium:** one line, or line A only through an IP range.
+- **Low:** the evidence conflicts or a decisive field is missing.
+
+**Rules:**
+- `fraud` needs line A or D.
+- `legit` means the row matches the profile, or deviates in a way known context explains, and has no link.
+- `can't tell` covers conflicting evidence, or profile deviation plus only a non-specific complaint.
+
+**Result** (full table in Appendix A):
+
+| Verdict | Rows |
+|---|---|
+| fraud (9) | #2, 3, 5, 8, 10, 17, 18, 19, 20 |
+| can't tell (5) | #4, 6 (no direct cluster link; Thao's complaint is general) · #7, 9 (decisive field is an ERROR) · #15 (IP shared with #4) |
+| legit (7) | #1, 11, 12, 13, 14, 16, 21 |
+
+Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but **disputed only 4.8M**: the card tests #17–19 were not reported.
+
+## 5. Connections and the card freeze
+
+| Link | Strength | Why |
+|---|---|---|
+| Thao ↔ Lan through device `A8:20…`, used in alternation within 19 min | **Strong** | A shared device ID between strangers is rare, and the timing shows one operator. The IP range confirms it but is not counted twice. |
+| Thao #4 ↔ Minh #15 through IP 173.166.164.121 | **Weak** | A single match, and public IPs are widely shared. It is still unexplained: this is not Minh's observed VPN IP (103.252.200.14). |
+| Same month | None | Selection effect: these customers were pulled because they were flagged. |
+
+**Thao and Lan were hit by the same operator. Minh is linked by one unresolved IP.**
+
+**Freeze on Sep 12.** There is no log of which rule fired, so I cannot state the cause. The response can still be judged:
+- A hard freeze without a verification call is too blunt for a known traveller who uses a VPN.
+- Meanwhile Thao's account kept being charged until Sep 25.
+
+The process lacks a verification step (call or OTP) before a hard freeze.
+
+**Hypothesis considered and set aside:** the shared device first appears on Thao's account, and her complaint names no transactions. I do not treat her involvement as the main hypothesis, because she reported the problem and lost the most. Investigators should still rule it out.
+
+## 6. Assumptions
+
+- Home city: within 50 km of the city centre.
+- Speed bands: ≤150 km/h plausible on the ground, ≤1,000 km/h plausible by air, above that impossible. These apply to the straight-line lower bound.
+- Amount flag: ≥3× the customer's median. The median is itself distorted by fraud rows.
+- IP range: /24, because a /16 is too broad.
+- Device IDs are trimmed and upper-cased.
+- No offline IP geolocation is available.
+- Labels are inferred. Only #20 is disputed.
+- The location field is read as reported. If it turns out to be IP-geocoded, location-based context (including #9's "near home") weakens.
+
+---
+
+## Appendix A – Verdicts #1–#21
+
+| # | Cust. | Amount | Screen | Verdict | Conf. | Primary evidence | Data-error impact |
+|---|---|---:|---|---|---|---|---|
+| 1 | Thao | 1,000,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
+| 2 | Thao | 2,000,000 | investigate | **fraud** | High | A: device `A8:20…` (Lan's disputed #20). B: new device. Domestic GPS, so a GPS rule would miss it. | – |
+| 3 | Thao | 3,000,000 | investigate | **fraud** | High | A: device `BC:3D…` reused in #10. C: 1,524 km/h from #2. B. | IP warning not used |
+| 4 | Thao | 3,000,000 | investigate | can't tell | Low | B only (new device, Ukraine). No cluster link. IP shared with Minh #15. | – |
+| 5 | Thao | 3,000,000 | investigate | **fraud** | Medium | A through range only: 156.33.241.x with #2 and #10. 75 m from #3. B: new UUID device. | – |
+| 6 | Thao | 3,200,000 | investigate | can't tell | Low | B only. IP 173.166.175.121 not in cluster. | Ocean anomaly: no location evidence |
+| 7 | Thao | 3,500,000 | investigate | can't tell | Low | New UUID device only. No link. | **ERROR latitude** (decisive) |
+| 8 | Thao | 2,000,000 | investigate | **fraud** | High | A: device and /24 shared with Lan. D: alternates with Lan's #17–20. | – |
+| 9 | Thao | 5,000,000 | investigate | can't tell | Low | Conflict: GPS 88 m from #1 vs new UUID device and largest amount. Pair with #8 is uninformative. | **ERROR IP** (decisive) |
+| 10 | Thao | 2,500,000 | investigate | **fraud** | High | A: device `BC:3D…` and IP 156.33.241.10. B: Melbourne. | – |
+| 11 | Minh | 350,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
+| 12 | Minh | 1,800,000 | investigate | legit | High | Usual device, 91 km/h, known travel, VPN 103.252.200.14 | – |
+| 13 | Minh | 4,500,000 | investigate | legit | Medium | Usual device, 509 km/h (by air), same VPN IP. Amount 7.5× his median. | – |
+| 14 | Minh | 600,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
+| 15 | Minh | 260,000 | investigate | can't tell | Low | Conflict: usual device, home, small amount vs IP shared with #4 that is not his VPN IP | – |
+| 16 | Lan | 85,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
+| 17 | Lan | 10,000 | investigate | **fraud** | High | D: card test. A: device `A8:20…`, 156.33.242.x. Not disputed. | – |
+| 18 | Lan | 10,000 | investigate | **fraud** | High | D: card test 2 min later. A. Not disputed. | – |
+| 19 | Lan | 20,000 | investigate | **fraud** | High | D: card test, amount doubled. A. Not disputed. | – |
+| 20 | Lan | 4,800,000 | investigate | **fraud** | High | E: disputed. D: cash-out after the tests. A. | – |
+| 21 | Lan | 55,000 | investigate | legit | High | Usual device, home, home IP. Only flag is the pair with #20 (false positive). | – |
+
+## Appendix B – Place and local-time estimates (context, not evidence)
+
+**How they are derived** (`geo.estimate_place`, `geo.estimate_local_time`):
+1. Match the coordinate to the nearest entry in a hand-built list of reference places, within 100 km (`place_match_km` in the CSV).
+2. Treat the recorded time as fixed GMT+7.
+3. Convert it to that place's IANA time zone, which handles DST.
+4. If no place matches, show solar time (UTC + lon/15) instead.
+
+Only rows outside the home city are listed.
+
+| # | Coordinates | Place estimate | GMT+7 | Local estimate | What it adds |
+|---|---|---|---|---|---|
+| 2 | 20.84, 106.69 | Hai Phong, VN | 09-05 20:40 | 09-05 20:40 UTC+7 | Domestic, same zone |
+| 3 | 38.90, −77.04 | Washington, DC | 09-06 05:26 | **09-05** 18:26 UTC−4 | Previous calendar day locally |
+| 4 | 48.79, 29.12 | Vinnytsia region, UA (68 km) | 09-10 08:06 | 09-10 04:06 UTC+3 | Very early local hour |
+| 5 | 38.90, −77.04 | Washington, DC | 09-15 22:40 | 09-15 11:40 UTC−4 | Late morning |
+| 6 | −30.42, −131.57 | none (open ocean) | 09-16 21:15 | 05:28 solar (UTC−8.8) | No legal zone; anomaly |
+| 7 | invalid | – | 09-18 23:40 | – | ERROR latitude |
+| 8, 17–20 | 38.90, −77.04 | Washington, DC | 09-19 20:31–20:50 | 09-19 09:31–09:50 UTC−4 | Saturday morning, not evening |
+| 10 | −37.81, 144.97 | Melbourne, AU | 09-25 03:56 | 09-25 06:56 UTC+10 | Early morning (DST starts Oct 4) |
+| 12 | 1.36, 103.99 | Singapore Changi | 09-03 21:05 | 09-03 22:05 UTC+8 | Evening at the airport |
+| 13 | 35.68, 139.65 | Tokyo, JP | 09-04 07:30 | 09-04 09:30 UTC+9 | Next morning; fits an overnight flight |
+
+## Appendix C – Next steps for each `can't tell`
+
+| # | Check | Points to fraud if … | Points to legit if … |
+|---|---|---|---|
+| 4 | Ask Thao. ASN of 173.166.164.121. Search device `D0:77…` across GeoTech. Delivery address. | the device or IP appears on other victims | Thao recognises it |
+| 6 | Find how the location field is produced. Ask Thao. Search device `00:9D…`. ASN of 173.166.175.121. | it links to the cluster | Thao recognises it, or the location is a default value |
+| 7 | Pull the raw latitude from the source. Ask Thao. Delivery address. | the corrected location is far from home or the device links to the cluster | the location is home and Thao recognises it |
+| 9 | Pull the raw IP from source logs. Ask Thao about an iPhone app (UUID). Delivery address. | the raw IP is in 156.33.241–242.x | it is a Vietnamese residential IP and Thao confirms |
+| 15 | Get Minh's company VPN egress list. ASN of 173.166.164.121. Check whether Netflix is a recurring merchant-initiated charge. Ask Minh. | the IP is a proxy range used by the ring and Minh denies the charge | the IP is on the VPN list, or the charge is his subscription |
+
+Also: search all customers for `A8:20…`, `BC:3D…` and 156.33.241–242.x, and ask Lan about #17–19.
