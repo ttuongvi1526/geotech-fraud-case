@@ -1,5 +1,3 @@
-import math
-
 import pandas as pd
 import pytest
 
@@ -13,8 +11,6 @@ from fraudcase.data_quality import (
 )
 
 
-# --- unit checks on single values -------------------------------------------
-
 @pytest.mark.parametrize("lat,ok", [(90, True), (-90, True), (10.77, True), (-92.253425, False),
                                     (90.0001, False), (None, False), (float("nan"), False), ("abc", False)])
 def test_latitude_range(lat, ok):
@@ -27,8 +23,7 @@ def test_longitude_range(lon, ok):
 
 
 def test_invalid_ip_octet_is_error():
-    issues = check_ip("156.33.341.9")
-    assert [i.severity for i in issues] == ["ERROR"]
+    assert [i.severity for i in check_ip("156.33.341.9")] == ["ERROR"]
 
 
 def test_valid_public_ip_has_no_issue():
@@ -56,30 +51,43 @@ def test_device_format(dev, fmt):
 
 
 def test_null_island_warning():
-    issues = check_location(0.0, 0.0)
-    assert [i.severity for i in issues] == ["WARNING"]
+    assert [i.severity for i in check_location(0.0, 0.0)] == ["WARNING"]
 
 
-# --- the real dataset ----------------------------------------------------------
+# --- real dataset --------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def features():
-    return build(REPO / "data")
+    return build(REPO / "data").set_index("transaction_id")
 
 
 def test_only_7_and_9_have_hard_errors(features):
-    errs = features.loc[features["dq_errors"] != "", "transaction_id"].tolist()
-    assert errs == [7, 9]
+    assert features.index[features["dq_errors"] != ""].tolist() == [7, 9]
+    assert features.loc[7, "dq_error_fields"] == "latitude"
+    assert features.loc[9, "dq_error_fields"] == "ip_address"
 
 
-def test_txn7_location_unusable_and_txn9_ip_unusable(features):
-    r7 = features.set_index("transaction_id").loc[7]
-    r9 = features.set_index("transaction_id").loc[9]
-    assert not r7["location_valid"] and r7["ip_valid"]
-    assert r9["location_valid"] and not r9["ip_valid"]
+def test_error_location_gets_no_distance_speed_or_local_time(features):
+    r = features.loc[7]
+    assert not r["location_valid"]
+    assert pd.isna(r["distance_km"]) and pd.isna(r["speed_kmh"]) and pd.isna(r["prev_ref_txn"])
+    assert pd.isna(r["home_distance_km"]) and pd.isna(r["local_time_est"]) and pd.isna(r["place_estimate"])
 
 
-def test_raw_data_is_not_modified(features):
+def test_error_location_is_never_a_reference_point(features):
+    assert features.loc[8, "prev_ref_txn"] == 6
+
+
+def test_error_ip_creates_no_link(features):
+    r = features.loc[9]
+    assert not r["ip_valid"]
+    assert pd.isna(r["ip_prefix24"])
+    assert pd.isna(r["ip_customers"]) and pd.isna(r["ip24_customers"])
+    assert "shared" not in r["screening_reasons"]
+
+
+def test_raw_data_is_not_modified():
     raw = pd.read_csv(REPO / "data" / "transactions.csv", dtype=str)
+    assert len(raw) == 21
     assert raw.loc[raw.transaction_id == "7", "latitude"].item() == "-92.253425"
     assert raw.loc[raw.transaction_id == "9", "ip_address"].item() == "156.33.341.9"
