@@ -1,8 +1,10 @@
-# Judgment notes – Part 1
+# Judgment notes
 
-This file records the positions I took in Part 1 and where they differ from the first AI-assisted draft. `docs/part1_analysis.md` and the code in `src/fraudcase/` follow these positions.
+This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, and how I used and filtered AI output in J10–J11. `docs/evidence_analysis.md`, `docs/detection_design.md` and the code in `src/fraudcase/` follow these positions.
 
-## Summary of changes from the AI draft
+## Part 1 – Judgment calls
+
+### Summary of changes from the AI draft
 
 | Topic | AI draft | My position |
 |---|---|---|
@@ -17,7 +19,7 @@ This file records the positions I took in Part 1 and where they differ from the 
 | IP-range linking | /16 prefix | **/24 prefix**. A /16 (65,536 addresses) is too broad to link customers |
 | Location and local time | Solar-time column only, used informally ("morning in DC") | Place estimate plus legal local time with a check table, **labelled context only** and never used in screening or verdicts |
 
-## 1. Baseline screening
+### J1. Baseline screening
 
 A transaction is a `baseline_candidate` only if all of these hold:
 - it uses the customer's usual device;
@@ -31,7 +33,7 @@ Everything else is `needs_investigation`.
 
 This is a **workload-reduction step, not a safety verdict.** A fraudster who copies the victim's device ID, location and spending pattern will pass it. A baseline row still has to be read together with velocity, amount and customer reports before anyone calls it legit. In this data the baseline rows are #1, #11, #14 and #16. I reviewed them and agree they are legit. The screen makes that review short; it does not replace it.
 
-## 2. Data error in #9 (`156.33.341.9`)
+### J2. Data error in #9 (`156.33.341.9`)
 
 The value breaks IPv4 rules (octet 341 > 255), so it is an ERROR. Once a value is classed as an ERROR, it is removed from every piece of evidence. I do not read a partial meaning into it, such as "it starts with 156.33 like the ring". Doing that would mean trusting a value I have just declared untrustworthy.
 
@@ -45,12 +47,12 @@ Without a valid IP, #9 stays **`can't tell`** because the remaining signals conf
 
 Next step: pull the original IP from the source system log, and ask Thao about #9 directly.
 
-## 3. Ocean coordinate (#6) and MAC/UUID formats
+### J3. Ocean coordinate (#6) and MAC/UUID formats
 
 - **#6 (−30.42, −131.57)** is inside the valid lat/lon range but lies in the open South Pacific. I call it a *location anomaly*. It could be a recording error, a default value, or spoofing, and the data cannot tell these apart. The first thing to check is how the location field is produced (device GPS, IP geocoding or merchant address). The range check in code does not detect this case; I found it by inspection.
 - **MAC and UUID** device IDs are mixed in one column. One phone can show up as a MAC address in one channel and as an app-generated UUID in another. "New device" is therefore weaker evidence when considered alone, for every row. I only use it alongside other signals.
 
-## 4. Isolated transactions #4 and #6 → `can't tell`
+### J4. Isolated transactions #4 and #6 → `can't tell`
 
 Thao's complaint is non-specific ("a huge amount"). Neither #4 nor #6 links directly to the attack infrastructure:
 - devices `A8:20:66:58:8D:41` and `BC:3D:85:22:19:BC`;
@@ -58,19 +60,19 @@ Thao's complaint is non-specific ("a huge amount"). Neither #4 nor #6 links dire
 
 What remains is "new device, abroad", which is a profile deviation, not proof. Calling them fraud would mean using her general complaint as specific evidence, and that reasoning is circular. #4's IP is shared with Minh's #15, not with the cluster.
 
-## 5. Minh's #15 and the card freeze on Sep 12
+### J5. Minh's #15 and the card freeze on Sep 12
 
 - **#15 stays `can't tell`, without a lean.** Its device, GPS and amount are normal. Its IP `173.166.164.121` is the same as on Thao's #4, and it is not the VPN IP Minh used while travelling (`103.252.200.14`). Device and GPS can both be imitated, so a clean profile does not cancel an unexplained shared IP.
 - **The freeze:** GeoTech's data has no log of which rule fired, so I cannot say for certain why the card was frozen. What I can judge is the response. A hard freeze without a verification call is too blunt for a customer the bank already knows travels and uses a VPN. Meanwhile Thao's account kept being charged through Sep 25. The process lacks a verification step (call or OTP) between "flag" and "freeze", and it focused on the wrong account.
 
-## 6. Cross-check hypothesis on Thao, and the confidence scale
+### J6. Cross-check hypothesis on Thao, and the confidence scale
 
 - **Cross-check hypothesis.** The shared device `A8:20…` first appears on *Thao's* account (#2, Sep 5, GPS in Hai Phong, 89 km from Lan's city), and her complaint does not name specific transactions. In principle this fits a story in which Thao is involved. I do not make it the main hypothesis: she reported the problem herself and lost the most money (12.5M VND fraud plus 14.7M unresolved). It stays on the list of things an investigator should rule out, not something I assert.
 - **Confidence scale.** `High` / `Medium` / `Low` measure how far independent lines of evidence agree. They are not statistical probabilities. The data has no labelled outcomes, so a number like "85%" would suggest a precision I don't have.
 
-## 7. Location and local time are context, not evidence
+### J7. Location and local time are context, not evidence
 
-Coordinates are matched to a small hand-built list of reference places (within 100 km), and GMT+7 is converted to that place's legal time zone (Appendix B of `part1_analysis.md`). This corrects misleading readings: the Washington session happened on a Saturday morning around 09:30 local time, not at 20:30. It also shows that Minh's Changi-evening to Tokyo-morning sequence fits an overnight flight.
+Coordinates are matched to a small hand-built list of reference places (within 100 km), and GMT+7 is converted to that place's legal time zone (Appendix 1B of `evidence_analysis.md`). This corrects misleading readings: the Washington session happened on a Saturday morning around 09:30 local time, not at 20:30. It also shows that Minh's Changi-evening to Tokyo-morning sequence fits an overnight flight.
 
 I keep it as context only, for three reasons:
 - the source of the location field is unknown (#6 shows it can be implausible);
@@ -78,3 +80,50 @@ I keep it as context only, for three reasons:
 - the list of places is built from this dataset and would not cover a new location.
 
 The code enforces this: the place and time columns never feed into `screening_reasons`, and a test checks it.
+
+## Part 2 – Detection design decisions
+
+### J8. Decisions and trade-offs
+
+| Decision | What I chose | Trade-off I accept |
+|---|---|---|
+| Which rule | **Both, in separate tiers**: B for manual review, A only as a conditional, shadow-first signal | A's headline 75% recall is mostly left unused. As a manual queue it adds only 2–4 frauds a day, and I prefer that to burdening 1,000+ honest customers |
+| Rule A's action | No shared queue and no mass step-up. Tier 4 = A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× median), shadow until it passes go-live criteria | A ring that copies the victim's usual device passes tier 4. I dropped the "A + usual device + first vendor" branch to protect travellers like Minh |
+| Go-live criteria | ≥ 14 shadow days, ≥ 20% precision on an investigated sample, ≤ 500/day | These thresholds are my judgment, not derived from the brief. They need review once real shadow data exists |
+| Spare review capacity | ~50 slots go to the new signal, not to A-only flags | The card-testing signal's real volume and precision are unknown until shadow data exists |
+| New signal | **Card testing** (burst of small charges on an unfamiliar device, then cash-out), chosen from three candidates | It is silent on Thao-style drains with no tests, so other layers must cover them (`detection_design.md` §2.2.7) |
+| Two stages | Separate **early warning** (hold further charges) from **cash-out** (block and review) | Prevention needs real-time scoring. Run as a batch job, it only labels the loss |
+| Rule B replay | "Average" = mean of the customer's prior transactions in this dataset | The mechanism (fraud raising the average) is robust. The exact ratios for Thao depend on her unknown pre-September history |
+
+### J9. Why card testing over the other candidates
+
+The three candidates were:
+1. a device shared across accounts;
+2. card testing;
+3. impossible travel resolved to the anomalous side.
+
+I chose card testing even though the shared-device link had the strongest Part 1 evidence, for three reasons:
+- It targets the fraud customers **don't report** (Lan disputed #20 but not #17–19), which is exactly the label bias that distorts the A/B metrics.
+- It gives an **early warning before the loss**. The alert fires at #19, 14 minutes before the 4.8M charge.
+- The shared-device link sits close to the Part 1 SQL query, so it would add less new insight to Part 2.
+
+## Working with AI
+
+### J10. Where I filtered, corrected or rejected AI output
+
+| Where | AI suggestion | What I did and why |
+|---|---|---|
+| Part 1 verdicts | Percentage confidences (85%, 65% …) | Replaced with an ordinal scale. There are no labelled outcomes, so the percentages implied false precision (J6) |
+| Part 1, #9 | Use the "156.33" prefix of the invalid IP as a hint | Rejected. An ERROR value is not evidence (J2) |
+| Part 1, #4 / #6 | Call them fraud on the strength of Thao's complaint | Rejected as circular reasoning. They stay `can't tell` (J4) |
+| Part 2, Rule A | Send every A-only flag to automatic step-up (about 1,250–1,460 customers a day) | Rejected as mass friction. Narrowed to a conditional tier that is shadow-first (J8) |
+| Part 2, tier 4 | First draft: A plus *any one* anomaly | Tightened to require a new device plus a second anomaly, with explicit go-live criteria |
+| Part 2 numbers | A-only precision first quoted as roughly 4–9% | Checking the derivation in code showed the upper bound ignored that B has only 160 non-fraud flags. The corrected range is 4.3–8.5%, and a unit test pins it |
+| Part 2 code review | First card-testing version | A review round I asked for found three problems: separate bursts were merged; an unknown device familiarity was silently treated as "usual", which hid bursts; the cash-out window was measured from the burst end instead of from the early warning. All three were fixed and each now has a test |
+| Naming and docs | "part1/part2" module names, mixed heading styles | Renamed by role (`evidence`, `sql_links`, `detection`) and numbered the docs consistently |
+
+The practice behind these changes: every number in the write-ups comes from code I ran, every rule or signal has tests for edge cases and bad data, and I treat an AI suggestion as a draft to check rather than an answer.
+
+### J11. How I used AI tools (paragraph for the write-up)
+
+I used an AI coding assistant to draft code, tests and first versions of the analysis. I then checked its output against the data and my own reasoning. I kept what I could verify by running code. I rejected what relied on weak or circular evidence: for example, the AI wanted to read meaning into the invalid IP of #9 and to label #4 and #6 as fraud based only on Thao's general complaint, and I kept all three as `can't tell`. In Part 2 it proposed sending every Rule A flag to automatic OTP. I disagreed, because that would add friction for over a thousand honest customers a day, mostly travellers like Minh. I narrowed Rule A to a conditional, shadow-first tier instead.
