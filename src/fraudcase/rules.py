@@ -1,0 +1,64 @@
+"""Rule B replay on transaction data, and routing of alerts into review tiers.
+
+Tiers (highest priority first):
+  1  A and B                       -> manual review, top of queue
+  2  B                             -> manual review
+  3  card-testing burst / cash-out -> manual review; real-time hold at early warning
+  4  A + new device + (first purchase at vendor or amount >= 2x median), not B
+                                   -> shadow until it passes TIER4 go-live criteria,
+                                      then targeted step-up (never a freeze)
+  5  A alone                       -> shadow log only
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pandas as pd
+
+RULE_B_MULTIPLIER = 3.0
+TIER4_AMOUNT_VS_MEDIAN = 2.0
+
+# Tier 4 goes live only if shadow data shows it is worth the friction.
+TIER4_MIN_SHADOW_DAYS = 14
+TIER4_MIN_PRECISION = 0.20      # 2x Rule A's 10%, measured on an investigated sample
+TIER4_MAX_DAILY_VOLUME = 500    # 1% of daily transactions
+
+
+def rule_b_replay(tx: pd.DataFrame, multiplier: float = RULE_B_MULTIPLIER) -> pd.DataFrame:
+    """New device + first purchase at this vendor + amount > multiplier x the average of
+    the customer's PRIOR transactions. A first transaction has no average, so it can't fire."""
+    out = tx.sort_values(["customer", "time", "transaction_id"]).copy()
+    out["prior_avg_vnd"] = out.groupby("customer")["amount_vnd"].transform(lambda s: s.shift().expanding().mean())
+    out["first_at_vendor"] = ~out.duplicated(["customer", "vendor"])
+    out["amount_vs_prior_avg"] = (out["amount_vnd"] / out["prior_avg_vnd"]).round(2)
+    new_device = ~out["is_usual_device"].astype("boolean").fillna(False)
+    out["rule_b"] = (new_device & out["first_at_vendor"] & out["amount_vs_prior_avg"].gt(multiplier)).astype(bool)
+    return out.sort_values("transaction_id")
+
+
+@dataclass(frozen=True)
+class Route:
+    tier: int | None
+    action: str
+
+
+def route_alert(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_device: bool,
+                first_at_vendor: bool, amount_vs_median: float, tier4_live: bool = False) -> Route:
+    """Map one transaction's flags to a tier. rule_a=None means Rule A could not be evaluated."""
+    a = bool(rule_a)
+    if a and rule_b:
+        return Route(1, "manual review (priority)")
+    if rule_b:
+        return Route(2, "manual review")
+    if card_test_stage:
+        return Route(3, "manual review; hold further charges")
+    if a and new_device and (first_at_vendor or amount_vs_median >= TIER4_AMOUNT_VS_MEDIAN):
+        return Route(4, "step-up (OTP/3DS)" if tier4_live else "shadow: would step-up")
+    if a:
+        return Route(5, "shadow log")
+    return Route(None, "none")
+
+
+def tier4_ready(shadow_days: int, precision: float, daily_volume: float) -> bool:
+    return (shadow_days >= TIER4_MIN_SHADOW_DAYS and precision >= TIER4_MIN_PRECISION
+            and daily_volume <= TIER4_MAX_DAILY_VOLUME)
