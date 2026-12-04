@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from fraudcase.analyze import REPO, build
+from fraudcase.evidence import REPO, build
 from fraudcase.data_quality import (
     check_ip,
     check_location,

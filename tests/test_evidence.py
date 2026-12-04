@@ -3,9 +3,9 @@ import math
 import pandas as pd
 import pytest
 
-from fraudcase.analyze import REPO, build
+from fraudcase.evidence import REPO, build
 from fraudcase.geo import add_travel_features, haversine_km, implied_speed_kmh, speed_band
-from fraudcase.run_sql import run_query
+from fraudcase.sql_links import run_query
 
 
 def test_haversine_zero_and_one_degree():
@@ -85,7 +85,7 @@ def test_shared_ip_query_ignores_invalid_ip():
 
 
 def test_sql_dq_errors_table_matches_python_checks():
-    from fraudcase.run_sql import connect
+    from fraudcase.sql_links import connect
     rows = connect().execute("SELECT transaction_id, field FROM dq_errors ORDER BY 1").fetchall()
     assert rows == [("7", "latitude"), ("9", "ip_address")]
 

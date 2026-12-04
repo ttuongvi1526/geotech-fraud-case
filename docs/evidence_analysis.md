@@ -1,16 +1,16 @@
 # Part 1 – Read the evidence
 
-Numbers come from `python -m fraudcase.analyze` (full table: `output/part1_features.csv`) and `python -m fraudcase.run_sql`. `data/` is never modified. The reasons behind the judgment calls are in [`judgment_notes.md`](judgment_notes.md).
+Numbers come from `python -m fraudcase.evidence` (full table: `output/evidence_features.csv`) and `python -m fraudcase.sql_links`. `data/` is never modified. The reasons behind the judgment calls are in [`judgment_notes.md`](judgment_notes.md).
 
-## 1. Method
+## 1.1 Method
 
 1. **Validate before trusting.** Each value is valid, **ERROR** (cannot be true) or WARNING (odd but possible). ERROR values are removed from evidence, distance maths and linking, in both Python and SQL.
 2. **Screen.** `baseline_candidate` means usual device, home city and no flag. Everything else is `needs_investigation`. This is triage to reduce workload, not a safety verdict: a fraudster who copies the usual device and location would pass it.
 3. **Physical check.** Distance and implied speed from the previous transaction with a valid location.
 4. **Link check.** Device, exact IP and IP /24 shared across customers, or a new device reused within one customer.
-5. **Verdict.** Weigh independent lines of evidence (Section 4).
+5. **Verdict.** Weigh independent lines of evidence (§1.4).
 
-## 2. Data quality
+## 1.2 Data quality
 
 | Row | Value | Class | Effect |
 |---|---|---|---|
@@ -23,7 +23,7 @@ Two system limitations:
 - **MAC and UUID** device IDs are mixed, so "new device" is weak evidence on its own.
 - **Coordinates repeat** to six decimals, on legit rows too. That suggests geocoded points, so repetition is not used as a spoofing signal.
 
-## 3. What the numbers show
+## 1.3 What the numbers show
 
 **Screening.** The baseline rows are #1, #11, #14 and #16. I reviewed them and they are legit. The other 17 rows need investigation, including two that have the usual device in the home city:
 - #21, flagged only by the speed pair with #20;
@@ -50,13 +50,13 @@ A plausible speed does not clear a row either. #2 is in Hai Phong, only 15 km/h 
 
 These define the **attack cluster**: Thao #2, #3, #5, #8, #10 and Lan #17–20. On Sep 19 device `A8:20…` alternated between accounts (Lan 20:31, 20:33, 20:36 → Thao 20:42 → Lan 20:50), 11.5 m apart. That is one operator working two accounts.
 
-**Place and local time are context only** (Appendix B). Coordinates are matched to a small hand-built list of reference places, and GMT+7 is converted to that place's legal time zone. Two things they make clear:
+**Place and local time are context only** (Appendix 1B). Coordinates are matched to a small hand-built list of reference places, and GMT+7 is converted to that place's legal time zone. Two things they make clear:
 - The Washington session (#8, #17–20) took place on a Saturday around **09:30 local time**, not in the evening.
 - Minh's evening at Changi (#12) followed by a morning in Tokyo (#13) fits an overnight flight.
 
 They are not used to decide any verdict. The location field's source is unknown (#6 shows it can be implausible), and time of day is a weak signal.
 
-## 4. How verdicts are decided
+## 1.4 How verdicts are decided
 
 **Independent lines of evidence.** Device and IP range count as one line, because they are likely one toolkit.
 - **A. Infrastructure link** to the cluster.
@@ -75,7 +75,7 @@ They are not used to decide any verdict. The location field's source is unknown 
 - `legit` means the row matches the profile, or deviates in a way known context explains, and has no link.
 - `can't tell` covers conflicting evidence, or profile deviation plus only a non-specific complaint.
 
-**Result** (full table in Appendix A):
+**Result** (full table in Appendix 1A):
 
 | Verdict | Rows |
 |---|---|
@@ -85,7 +85,7 @@ They are not used to decide any verdict. The location field's source is unknown 
 
 Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but **disputed only 4.8M**: the card tests #17–19 were not reported.
 
-## 5. Connections and the card freeze
+## 1.5 Connections and the card freeze
 
 | Link | Strength | Why |
 |---|---|---|
@@ -103,7 +103,7 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 
 **Hypothesis considered and set aside:** the shared device first appears on Thao's account, and her complaint names no transactions. I do not treat her involvement as the main hypothesis, because she reported the problem and lost the most. Investigators should still rule it out.
 
-## 6. Assumptions
+## 1.6 Assumptions
 
 - Home city: within 50 km of the city centre.
 - Speed bands: ≤150 km/h plausible on the ground, ≤1,000 km/h plausible by air, above that impossible. These apply to the straight-line lower bound.
@@ -116,7 +116,7 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 
 ---
 
-## Appendix A – Verdicts #1–#21
+## Appendix 1A – Verdicts #1–#21
 
 | # | Cust. | Amount | Screen | Verdict | Conf. | Primary evidence | Data-error impact |
 |---|---|---:|---|---|---|---|---|
@@ -142,7 +142,7 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 | 20 | Lan | 4,800,000 | investigate | **fraud** | High | E: disputed. D: cash-out after the tests. A. | – |
 | 21 | Lan | 55,000 | investigate | legit | High | Usual device, home, home IP. Only flag is the pair with #20 (false positive). | – |
 
-## Appendix B – Place and local-time estimates (context, not evidence)
+## Appendix 1B – Place and local-time estimates (context, not evidence)
 
 **How they are derived** (`geo.estimate_place`, `geo.estimate_local_time`):
 1. Match the coordinate to the nearest entry in a hand-built list of reference places, within 100 km (`place_match_km` in the CSV).
@@ -165,7 +165,7 @@ Only rows outside the home city are listed.
 | 12 | 1.36, 103.99 | Singapore Changi | 09-03 21:05 | 09-03 22:05 UTC+8 | Evening at the airport |
 | 13 | 35.68, 139.65 | Tokyo, JP | 09-04 07:30 | 09-04 09:30 UTC+9 | Next morning; fits an overnight flight |
 
-## Appendix C – Next steps for each `can't tell`
+## Appendix 1C – Next steps for each `can't tell`
 
 | # | Check | Points to fraud if … | Points to legit if … |
 |---|---|---|---|
