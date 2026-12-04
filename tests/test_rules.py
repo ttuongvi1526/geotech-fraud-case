@@ -1,0 +1,38 @@
+import pandas as pd
+import pytest
+
+from fraudcase.evidence import REPO, build
+from fraudcase.rules import route_alert, rule_b_replay, tier4_ready
+
+
+def test_rule_b_replay_flags_only_lan_cashout():
+    b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
+    assert b.index[b["rule_b"]].tolist() == [20]
+    assert b.loc[[2, 3, 4, 5, 6, 7, 8, 9, 10], "rule_b"].sum() == 0   # escalation blind spot
+    assert pd.isna(b.loc[1, "prior_avg_vnd"])                               # first txn has no average
+
+
+@pytest.mark.parametrize("a,b,ct,new,first,ratio,tier", [
+    (True, True, "", True, True, 5.0, 1),
+    (False, True, "", True, True, 5.0, 2),
+    (None, False, "test_burst", True, False, 0.1, 3),
+    (True, False, "", True, True, 1.0, 4),        # A + new device + first at vendor
+    (True, False, "", True, False, 2.5, 4),       # A + new device + amount >= 2x median
+    (True, False, "", False, True, 5.0, 5),       # usual device: A alone, shadow only
+    (True, False, "", True, False, 1.5, 5),       # new device but no second anomaly
+    (False, False, "", True, True, 9.0, None),
+])
+def test_route_alert_tiers(a, b, ct, new, first, ratio, tier):
+    assert route_alert(a, b, ct, new, first, ratio).tier == tier
+
+
+def test_tier4_is_shadow_until_live():
+    args = (True, False, "", True, True, 1.0)
+    assert route_alert(*args).action.startswith("shadow")
+    assert route_alert(*args, tier4_live=True).action.startswith("step-up")
+
+
+@pytest.mark.parametrize("days,prec,vol,ok", [(14, 0.25, 400, True), (7, 0.25, 400, False),
+                                              (14, 0.15, 400, False), (14, 0.25, 900, False)])
+def test_tier4_go_live_criteria(days, prec, vol, ok):
+    assert tier4_ready(days, prec, vol) is ok
