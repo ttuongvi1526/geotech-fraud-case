@@ -188,6 +188,12 @@ def test_unknown_customer_creates_no_link(tmp_path):
     assert run_query_on(d, "shared_devices")["device_id"].tolist() == ["A8:20:66:58:8D:41"]
 
 
+def test_amount_written_like_the_brief_is_accepted(tmp_path):
+    d = _copy_with(tmp_path, ['22,Lan,2020-09-21 10:00,"4,800,000",Apple,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A'])
+    r = build(d).set_index("transaction_id").loc[22]
+    assert r["amount_vnd"] == 4_800_000 and r["dq_errors"] == ""
+
+
 def run_query_on(data_dir, name):
     from fraudcase.evidence.sql_links import connect
     with closing(connect(data_dir)) as con:

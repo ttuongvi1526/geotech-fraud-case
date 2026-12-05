@@ -28,11 +28,13 @@ INVESTIGATE = "needs_investigation"
 
 def load(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     tx = pd.read_csv(data_dir / "transactions.csv",
-                     dtype={"ip_address": str, "device_id": str, "transaction_id": str})
+                     dtype={"ip_address": str, "device_id": str, "amount_vnd": str, "transaction_id": str})
     customers = pd.read_csv(data_dir / "customers.csv")
     # Ids as nullable integers: a blank or non-integer id becomes <NA> and is flagged by data_quality.
     ids = pd.to_numeric(tx["transaction_id"], errors="coerce")
     tx["transaction_id"] = ids.where(ids.notna() & (ids % 1 == 0)).astype("Int64")
+    # Amounts as written in the brief ("4,800,000") are accepted: drop thousands separators.
+    tx["amount_vnd"] = tx["amount_vnd"].str.replace(r"[,\s_]", "", regex=True)
     tx["device_id"] = tx["device_id"].str.strip().str.upper()
     tx["ip_address"] = tx["ip_address"].str.strip()
     customers["usual_device"] = customers["usual_device"].str.strip().str.upper()
