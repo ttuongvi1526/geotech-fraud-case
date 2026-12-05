@@ -19,7 +19,7 @@ This part is design only: there is no runnable code, model or API key. Every fac
 | "an unusual hour for this customer" | Reject | Unsupported inference | It rests on the wrong time. Lan's two legit purchases are no baseline for her usual hours, and time of day is weak evidence anyway. |
 | "Device A8:20:66:58:8D:41 has never been seen on any account before" | Reject | **False fact** | The device made Thao's #2 (5 Sep) and #8 (19 Sep 20:42, **8 minutes before #20**), and Lan's #17–19. The summary states the opposite of the strongest evidence in the case. |
 | "IP 156.33.242.9 …" | Reject | Wrong entity | 156.33.242.9 is Thao's #8. #20 used **156.33.242.12**. The agent copied a value from another transaction. |
-| "… is a known VPN address" | Reject | Unsupported and wrong | No IP-intelligence source is cited. The registry (RDAP) lists 156.33.0.0/16 as a **US Senate** government block, not a VPN service. Shoppers do not use Senate addresses, so the value is more likely spoofed or synthetic. That weakens the IP; it does not make it a "VPN". |
+| "… is a known VPN address" | Reject | Unsupported and wrong | No IP-intelligence source is cited. The registry (RDAP, looked up in 2026) lists 156.33.0.0/16 as a **US Senate** government block, not a VPN service. A long-held /16 is very likely the same in 2020, but that is an assumption to state, not a fact. Shoppers do not use Senate addresses, so the value is more likely spoofed or synthetic. That weakens the IP; it does not make it a "VPN". |
 | "The customer has a history of chargebacks" | Reject | **Fabrication, harmful** | Lan's only dispute on record is #20 itself. The claim casts suspicion on the victim. |
 | "Recommended action: block the device" | Accept, but extend it | Too narrow | Block `A8:20…` on **every** account, link the case to Thao's, and search other customers for the device and the 156.33.241–242.x range. |
 | "… and close the customer's account" | Reject | **Harmful action** | Lan is the victim. Closing her account punishes her and destroys the investigation trail. The right actions are a refund after confirming with her, card reissue and a credential reset. |
@@ -64,7 +64,7 @@ graph LR
 | **Cross-account link** to Thao (#2, #8) through the same device | The same operator hit two victims. The two cases must be linked, and other customers searched. |
 | **Interleaving**: Lan 20:31–20:36, Thao 20:42, Lan 20:50 | One operator switched between accounts in real time. |
 | **Lan's real profile**: usual device `D8:BB…`, home in Hanoi, #21 at home the next morning on a VNPT IP | Confirms Lan is genuine. The #20 → #21 "impossible travel" rests on #20's White House point, so it is a location inconsistency, not proof of travel. It is context, and it must not count against #21. |
-| **Amount**: 4.8M is 153.6× her prior average, at a vendor she had not used before | Supports a cash-out. The ratio must come from a tool. |
+| **Amount**: 4.8M is 56.5× her only clean earlier purchase (#16), at a vendor she had not used before | Supports a cash-out, with a caveat: the baseline is n = 1. The rule-style "prior average" (153.6×) is pulled down by the card tests #17–19 themselves, so it overstates the jump. The ratio and its n must come from a tool. |
 | **Data warnings**: the coordinate is a White House default; the IP holder is a government block | The location and the IP are probably spoofed. The verdict must rest on the device link and the behaviour, not on Washington. |
 
 ### 3.1.4 What a good summary looks like
@@ -79,13 +79,13 @@ evidence:
     #20 is the cash-out 14 min later | source: detect_patterns.bursts (call 5)
   - claim: device is not Lan's usual device (D8:BB:2C:71:0E:5A)
     | source: get_transaction_context.profile.usual_device (call 1)
-  - claim: amount 4.8M = 153.6x her prior average, first purchase at Apple
-    | source: get_transaction_context.history_stats (call 1)
+  - claim: amount 4.8M = 56.5x her clean prior average (#16 only, n = 1: thin history),
+    first purchase at Apple | source: get_transaction_context.history_stats (call 1)
 context (not evidence):
   - coordinates 97 m from the White House: WARNING, possible default or spoofed point
     | source: geo_time.dq_warnings (call 2); local time 09:50 UTC-4 only if genuine
-  - IP 156.33.242.12 holder: United States Senate (government), registry snapshot
-    | source: ip_intel (call 4)
+  - IP 156.33.242.12 holder today: United States Senate (government); snapshot 2026-12-05,
+    6 years after the transaction | source: ip_intel (call 4)
   - #20 -> #21 speed flag rests on the WARNING point: a location inconsistency, not travel;
     #21 matches Lan's profile | source: detect_patterns.travel_pairs (call 5)
 related_transactions: #17-19 (undisputed card tests); Thao #2, #8 (same device); #21 (Lan, genuine)
@@ -150,7 +150,7 @@ sequenceDiagram
     O->>T: lookup_entity_links(device A8:20...)
     T-->>O: Thao 2, 8 and Lan 17-20
     O->>T: ip_intel(156.33.242.12)
-    T-->>O: United States Senate, government, US, snapshot 2026-12-05
+    T-->>O: United States Senate, government, US, as_of 2026-12-05 (txn 2020-09-19)
     O->>T: detect_patterns(Lan, 20)
     T-->>O: burst 17-19, cash-out 20, travel pair 20-21
     O->>M: tool outputs + system prompt
@@ -184,10 +184,10 @@ sequenceDiagram
 
 | Tool | Input | Returns | Mistake in the #20 summary it prevents |
 |---|---|---|---|
-| `get_transaction_context` | txn id, look-back window | The transaction; the customer profile (home, usual device); other transactions in the window; dispute history; history stats (prior average, first purchase at the vendor); data-quality flags per field | "History of chargebacks": disputes = [#20]. "Unusual hour": shows there is no baseline. Also brings in #17–19 and #21. |
+| `get_transaction_context` | txn id, look-back window | The transaction; the customer profile (home, usual device); other transactions in the window; dispute history; history stats over **clean** earlier transactions only (average, count n, first purchase at the vendor), so fraud rows cannot distort the baseline; data-quality flags per field | "History of chargebacks": disputes = [#20]. "Unusual hour": shows there is no baseline. Also brings in #17–19 and #21. |
 | `geo_time` | lat, lon, GMT+7 time, optional previous txn | Place and match distance; local time with its basis; distance, implied speed and band vs the previous txn; **coordinate warnings** (known default points, ocean, invalid) | "8:50 PM local time": returns 09:50 UTC−4 **and** the White House warning, so the time is marked conditional |
 | `lookup_entity_links` | device id, IP or IP /24 | Every account and transaction that used it, with first and last seen times | "Never been seen on any account before": returns Thao #2, #8 and Lan #17–20 |
-| `ip_intel` | IP address, taken from the transaction record | Holder, kind (residential / datacenter / government / VPN), registry country, source and snapshot date; `unknown` if not covered | "Known VPN address": returns *US Senate, government*. It also blocks the wrong IP, because its input comes from #20's record and the checker compares the two. |
+| `ip_intel` | IP address, taken from the transaction record, and the transaction date | Holder, kind (residential / datacenter / government / VPN), registry country, source and `as_of` date, ideally a historical record for the transaction date; `unknown` if not covered | "Known VPN address": returns *US Senate, government*. It also blocks the wrong IP, because its input comes from #20's record and the checker compares the two. |
 | `detect_patterns` | customer id, txn id | Card-testing bursts (early warning, cash-out); impossible-travel pairs with the side that breaks the profile, marked `location_warning` when either side is a WARNING point | Missing the card-testing burst; blaming #21 for the travel pair; treating a spoofed point as real travel |
 
 **Every tool follows the same contract**, so the agent cannot quietly fill gaps:
@@ -235,7 +235,7 @@ A deterministic checker, running outside the model, applies these rules:
 | 2 | Value match | Every id, IP, device, amount and time equals the cited tool output and the disputed transaction's record | claim |
 | 3 | Recompute | A `computed` claim must equal the tool's number; it is never accepted from text | claim |
 | 4 | Absolutes | "never", "known", "always", "history of" need explicit support, e.g. a link count of 0 for "never seen" | claim |
-| 5 | Data quality | A value flagged ERROR cannot be cited. A value flagged WARNING may appear only as `context`, with its warning | claim |
+| 5 | Data quality and freshness | A value flagged ERROR cannot be cited. A value flagged WARNING may appear only as `context`, with its warning. A fact whose `as_of` date is far from the transaction date (e.g. a 2026 IP holder for a 2020 transaction) must say so, or move to `not_verified` | claim |
 | 6 | Confidence | `high` needs an infrastructure link or a behaviour pattern plus one more independent line. Percentages are rejected. | summary |
 | 7 | Policy | The action is on the allow-list for the verdict | summary |
 | 8 | Completeness | Linked accounts, same-session transactions, data-quality flags and unverified items are each addressed, or marked "none found" | summary |
@@ -250,7 +250,7 @@ A deterministic checker, running outside the model, applies these rules:
 | "unusual hour for this customer" | 1, 4 | UNSUPPORTED: no hour-of-day baseline in `get_transaction_context` |
 | "never been seen on any account" | 4 | UNSUPPORTED ABSOLUTE: `lookup_entity_links` returns 6 transactions on 2 accounts |
 | "IP 156.33.242.9" | 2 | MISMATCH: #20's IP is 156.33.242.12 (156.33.242.9 is #8) |
-| "known VPN address" | 1, 2 | MISMATCH: `ip_intel` says United States Senate, government, not VPN |
+| "known VPN address" | 1, 2 | MISMATCH: `ip_intel` says United States Senate, government, not VPN (current holder; check 5 requires the 2026-vs-2020 caveat) |
 | "history of chargebacks" | 1, 4 | UNSUPPORTED: dispute history = [#20] |
 | "close the customer's account" | 7 | POLICY: closing a victim's account is not allowed |
 | *(omitted)* card tests, Thao link, data warnings | 8 | INCOMPLETE: linked accounts, same-session transactions and DQ flags not addressed |
@@ -262,6 +262,7 @@ A deterministic checker, running outside the model, applies these rules:
 | Gap | Example | Mitigation |
 |---|---|---|
 | Correct facts, wrong reasoning | Every fact is grounded, but the agent calls #21 fraud because of the travel pair, or cites a pair built on a spoofed point as travel | Put reasoning rules into tools (`detect_patterns` names the side that breaks the profile); sample summaries for human review |
+| Contaminated baseline | A ratio computed against history that includes fraud rows (153.6× vs 56.5× for #20) | Tools compute baselines from clean rows only and return n; the checker requires n with every ratio |
 | Wrong or stale source data | An outdated IP snapshot; IP-derived "GPS" | Tools return provenance and dates; an old or uncertain source moves the claim to `not_verified` |
 | Spoofing the data cannot reveal | A ring copies Lan's usual device id and spoofs GPS to Hanoi, so the records look clean | **The agent cannot detect this.** It writes "consistent with the records", never "proved legit"; device fingerprinting and step-up controls live outside the agent |
 | A new default point | Spoofed coordinates at a landmark not on the list | Extend `KNOWN_LANDMARKS` from analyst feedback; flag coordinates repeated across unrelated customers |
