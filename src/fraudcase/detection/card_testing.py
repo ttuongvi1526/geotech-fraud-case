@@ -31,7 +31,8 @@ STAGE_CASHOUT = "cashout"
 
 def _clean(tx: pd.DataFrame) -> pd.DataFrame:
     """Keep only rows usable as evidence: valid time, positive amount, a device id that is a
-    MAC or UUID (an ERROR device id is not evidence), and a transaction_id that is unique."""
+    MAC or UUID (an ERROR device id is not evidence), a transaction_id that is present and
+    unique, and a valid row key (key_valid, when the data-quality columns are present)."""
     df = tx.assign(
         time=pd.to_datetime(tx["time"], errors="coerce"),
         amount_vnd=pd.to_numeric(tx["amount_vnd"], errors="coerce"),
@@ -39,7 +40,9 @@ def _clean(tx: pd.DataFrame) -> pd.DataFrame:
         unfamiliar=~tx["is_usual_device"].astype("boolean").fillna(False),
     )
     device_ok = df["device_id"].apply(lambda d: device_id_format(d if isinstance(d, str) else None) != "unknown")
-    ok = df["time"].notna() & df["amount_vnd"].gt(0) & device_ok & ~duplicate_id_mask(df)
+    key_ok = df["key_valid"].astype(bool) if "key_valid" in df else pd.Series(True, index=df.index)
+    ok = (df["time"].notna() & df["amount_vnd"].gt(0) & device_ok & df["transaction_id"].notna()
+          & ~duplicate_id_mask(df) & key_ok)
     return df[ok].sort_values(["customer", "time", "transaction_id"])
 
 
