@@ -41,6 +41,22 @@ def rule_b_replay(tx: pd.DataFrame, multiplier: float = RULE_B_MULTIPLIER) -> pd
     return out.sort_values("transaction_id")
 
 
+def rule_a_replay(tx: pd.DataFrame) -> pd.DataFrame:
+    """Rule A (IP country != GPS country) with the registry country as the IP country.
+
+    Needs the evidence context columns ip_registry_country and gps_country. rule_a is
+    <NA> when either side is unknown (invalid IP, IP not in the snapshot, invalid or
+    unmatched location such as open ocean). The registry country is a coarse proxy:
+    a CDN or VPN exit is registered in one country and used from another.
+    """
+    out = tx.copy()
+    ip_cc, gps_cc = out["ip_registry_country"], out["gps_country"]
+    known = ip_cc.notna() & gps_cc.notna()
+    out["rule_a"] = pd.array([bool(a != g) if k else pd.NA for a, g, k in zip(ip_cc, gps_cc, known)],
+                             dtype="boolean")
+    return out
+
+
 @dataclass(frozen=True)
 class Route:
     tier: int | None

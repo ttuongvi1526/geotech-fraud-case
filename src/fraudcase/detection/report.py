@@ -1,4 +1,4 @@
-"""Detection report (case Part 2): rule metrics, Rule B replay, card testing, routing.
+"""Detection report (case Part 2): rule metrics, Rule A and B replay, card testing, routing.
 
     python -m fraudcase.detection [--data DIR]
 """
@@ -12,20 +12,21 @@ import pandas as pd
 from fraudcase.detection.card_testing import STAGE_CASHOUT, card_testing_alerts, find_bursts
 from fraudcase.evidence.analysis import REPO, build, tid
 from fraudcase.detection.rule_metrics import summary_lines
-from fraudcase.detection.rules import route_alert, rule_b_replay
+from fraudcase.detection.rules import route_alert, rule_a_replay, rule_b_replay
 
 
 def detection_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Evidence features + Rule B replay + card-testing columns + tier (Rule A unknown).
+    """Evidence features + Rule A and B replay + card-testing columns + tier.
 
     Joined on the row index, not on transaction_id, so a duplicated or missing id cannot
     multiply or drop rows. Routing uses only the past (median of earlier transactions)."""
     b = rule_b_replay(df)[["prior_avg_vnd", "first_at_vendor", "amount_vs_prior_avg",
                            "prior_median_vnd", "amount_vs_prior_median", "rule_b"]]
-    out = card_testing_alerts(df).join(b)
+    a = rule_a_replay(df)[["rule_a"]]
+    out = card_testing_alerts(df).join(b).join(a)
     routes = [
-        route_alert(None, r.rule_b, r.card_test_stage, not r.is_usual_device, r.first_at_vendor,
-                    r.amount_vs_prior_median)
+        route_alert(None if pd.isna(r.rule_a) else bool(r.rule_a), r.rule_b, r.card_test_stage,
+                    not r.is_usual_device, r.first_at_vendor, r.amount_vs_prior_median)
         for r in out.itertuples()
     ]
     out["tier"] = pd.array([x.tier for x in routes], dtype="Int64")
@@ -38,13 +39,21 @@ def report(df: pd.DataFrame) -> str:
     lines = ["GeoTech detection report", "", "[1] Rule A vs Rule B (daily figures from the brief)"]
     lines += ["  " + line if line else "" for line in summary_lines()]
 
-    lines += ["", "[2] Rule B replayed on the case data (non-usual devices; Rule A needs IP country)"]
+    lines += ["", "[2] Rule A replayed on the case data (IP registry country vs GPS country; coarse proxy)"]
+    for r in t.itertuples():
+        ip = r.ip_registry_country if isinstance(r.ip_registry_country, str) else "?"
+        gps = r.gps_country if isinstance(r.gps_country, str) else "?"
+        verdict = "n/a (country unknown)" if pd.isna(r.rule_a) else ("FIRES" if r.rule_a else "-")
+        holder = r.ip_holder if isinstance(r.ip_holder, str) else "-"
+        lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} IP {ip:<2} ({holder:<27}) GPS {gps:<2} -> {verdict}")
+
+    lines += ["", "[3] Rule B replayed on the case data (non-usual devices)"]
     for r in t[~t["is_usual_device"]].itertuples():
         ratio = "-" if pd.isna(r.amount_vs_prior_avg) else f"{r.amount_vs_prior_avg:.1f}x"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.amount_vnd:>10,.0f}  vs prior avg {ratio:>7}"
                      f"  first@vendor={'Y' if r.first_at_vendor else 'N'}  -> {'FLAG' if r.rule_b else '-'}")
 
-    lines += ["", "[3] Card testing"]
+    lines += ["", "[4] Card testing"]
     bursts = find_bursts(df)
     if not bursts:
         lines.append("  no bursts")
@@ -57,7 +66,7 @@ def report(df: pd.DataFrame) -> str:
             lines.append(f"     cash-out      #{tid(r.transaction_id)} {r.time:%m-%d %H:%M} {r.amount_vnd:,.0f} VND"
                          f" ({gap:.0f} min after warning) -> block and review")
 
-    lines += ["", "[4] Routing on the case data (Rule A unknown, so tiers 1/4/5 cannot fire here)"]
+    lines += ["", "[5] Routing on the case data (Rule A from the replay above; tier 4 stays in shadow)"]
     for r in t[t["tier"].notna()].itertuples():
         also = f"  (also card-test {r.card_test_stage})" if r.card_test_stage and r.tier != 3 else ""
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} tier {r.tier}: {r.tier_action}{also}")
