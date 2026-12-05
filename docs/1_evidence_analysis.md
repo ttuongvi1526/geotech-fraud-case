@@ -4,7 +4,7 @@ Numbers come from `python -m fraudcase.evidence` (full table: `output/evidence_f
 
 ## 1.1 Method
 
-1. **Validate before trusting.** Each value is valid, **ERROR** (cannot be true) or WARNING (odd but possible). ERROR values are removed from evidence, distance maths and linking, in both Python and SQL.
+1. **Validate before trusting.** Each value is valid, **ERROR** (cannot be true) or WARNING (odd but possible). ERROR values are removed from evidence, distance maths and linking, in both Python and SQL. An ERROR on the row's key (missing or duplicated `transaction_id`, unknown customer) removes the whole row from linking and speed.
 2. **Screen.** `baseline_candidate` means usual device, home city and no flag. Everything else is `needs_investigation`. This is triage to reduce workload, not a safety verdict: a fraudster who copies the usual device and location would pass it.
 3. **Physical check.** Distance and implied speed from the previous transaction with a valid location.
 4. **Link check.** Device, exact IP and IP /24 shared across customers, or a new device reused within one customer.
@@ -17,11 +17,25 @@ Numbers come from `python -m fraudcase.evidence` (full table: `output/evidence_f
 | #7 | latitude −92.25 | **ERROR** | No location, speed or local time. Too little evidence left, so **can't tell**. |
 | #9 | IP 156.33.**341**.9 | **ERROR** | No IP evidence or link. The readable part of the string is not interpreted. The remaining signals conflict, so **can't tell**. |
 | #3 | IP 13.32.32.0 | WARNING | Kept, not relied on. |
-| #6 | −30.42, −131.57 | Location anomaly | Valid range but open South Pacific. Code cannot detect this. Check how the field is produced before calling it an error or spoofing. |
+| #3, #5, #8, #17–20 | ≈ 38.8977, −77.0365 | WARNING | 2–104 m from **the White House**. A real device rarely reports that point by chance, so it is probably a default or spoofed coordinate. Kept, not relied on. |
+| #6 | −30.42, −131.57 | Location anomaly | Valid range but open South Pacific. The range check cannot detect this. Check how the field is produced before calling it an error or spoofing. |
+
+**Who holds the IPs** (RDAP registry snapshot, 2026-12-05, `evidence/ip_registry.py`; context, not evidence):
+
+| IP | Rows | Holder | Reading |
+|---|---|---|---|
+| 156.33.241–242.x | Thao #2, 5, 8, 10 · Lan #17–20 | **United States Senate** | A fraud ring is unlikely to run from Senate addresses. Together with the White House coordinate, the cluster's IP and location values look **spoofed or fabricated**, not the operator's real network. |
+| 13.32.32.0 | #3 | Amazon CloudFront | Datacenter / CDN, a proxy signal |
+| 98.139.212.180 | #7 | Yahoo | Datacenter |
+| 173.166.164.121 · 173.166.175.121 | #4, #15 · #6 | Comcast (US business customers) | A US ISP seen with Ukraine GPS (#4) and Ho Chi Minh City GPS (#15) |
+| 103.252.200.14 | Minh #12, #13 | MyRepublic, Singapore | A consumer ISP, not a corporate network. It stays the same in Tokyo, which fits a personal VPN or home-router tunnel. "Company VPN" is not confirmed by the data. |
+| 118.69.x · 113.161.x · 14.162.x | home rows | FPT, VNPT (Vietnam) | Home ISPs, consistent with the legit rows |
+
+**What this changes.** No verdict changes. The cluster rests on the shared **device IDs** (`A8:20…`, `BC:3D…`) and the alternation between accounts, which do not depend on where the IP or GPS says the session was. What weakens is everything that reads the location as real: "Washington", its local time (§1.3), and the IP-vs-GPS comparison. I treat those as properties of the attacker's tooling, not facts about where they were.
 
 Two system limitations:
 - **MAC and UUID** device IDs are mixed, so "new device" is weak evidence on its own.
-- **Coordinates repeat** to six decimals, on legit rows too. That suggests geocoded points, so repetition is not used as a spoofing signal.
+- **Coordinates repeat** to six decimals, on legit rows too. That suggests geocoded points, so repetition alone is not a spoofing signal. The repeated Washington point is different because it is a landmark (above).
 
 ## 1.3 What the numbers show
 
@@ -63,10 +77,10 @@ A8:20:66:58:8D:41            2  Thao,Lan               6 2,8,17,18,19,20 2020-09
 These define the **attack cluster**: Thao #2, #3, #5, #8, #10 and Lan #17–20. On Sep 19 device `A8:20…` alternated between accounts (Lan 20:31, 20:33, 20:36 → Thao 20:42 → Lan 20:50), 11.5 m apart. That is one operator working two accounts.
 
 **Place and local time are context only** ([Appendix 1B](1_appendix.md#appendix-1b--place-and-local-time-estimates-context-not-evidence)). Coordinates are matched to a small hand-built list of reference places, and GMT+7 is converted to that place's legal time zone. Two things they make clear:
-- The Washington session (#8, #17–20) took place on a Saturday around **09:30 local time**, not in the evening.
+- *If* the Washington location were real, the session (#8, #17–20) took place on a Saturday around **09:30 local time**, not in the evening. That location is the White House (§1.2) and probably fake, so this reading is conditional.
 - Minh's evening at Changi (#12) followed by a morning in Tokyo (#13) fits an overnight flight.
 
-They are not used to decide any verdict. The location field's source is unknown (#6 shows it can be implausible), and time of day is a weak signal.
+They are not used to decide any verdict. The location field's source is unknown (#6 and the White House point show it can be implausible), and time of day is a weak signal.
 
 ## 1.4 How verdicts are decided
 
@@ -97,6 +111,13 @@ They are not used to decide any verdict. The location field's source is unknown 
 
 Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but **disputed only 4.8M**: the card tests #17–19 were not reported.
 
+**Device churn on Thao's account, and why #4, #6 and #7 stay `can't tell`.** Thao used her own device only on #1 (Sep 2). Every later row uses one of 7 different non-usual devices. That pattern fits a takeover of the account as a whole, and it raises my suspicion of #4, #6 and #7. I still keep them at `can't tell`:
+- churn shows the *account* was abused, not that a *specific* row was the attacker's; four of the 7 devices (on #4, #6, #7 and #9) appear only once and link to nothing in the cluster;
+- Thao may have changed or borrowed phones, and only she can say;
+- calling them fraud from churn plus a general complaint would be the circular reasoning I reject in J4.
+
+The first question to Thao is therefore not "which ones are fraud" but "which devices have you used since September 2".
+
 ## 1.5 Connections and the card freeze
 
 | Link | Strength | Why |
@@ -109,7 +130,12 @@ Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but
 
 **Was the bank right to freeze Minh's card on Sep 12? No, not as it was done.** Checking Minh was reasonable, because #15 shares an unexplained IP with Thao's #4. A hard freeze with no verification step was not.
 
-There is no log of which rule fired, so I cannot state the cause. The response can still be judged:
+There is no log of which rule fired, so I cannot state the cause. Ranked hypotheses for an analyst to check first:
+1. **An IP-country vs GPS-country rule fired on #15** (Sep 12, 23:50, the freeze date): a US Comcast IP with Ho Chi Minh City GPS. Against it: the same logic would also have fired on #13 (Singapore IP, Tokyo GPS) on Sep 4, and no freeze followed, unless travel or VPN context suppressed it then.
+2. **A link rule fired on the shared IP** 173.166.164.121 with Thao's #4.
+3. Something outside this data (a manual decision, another rule).
+
+The response can still be judged:
 - A hard freeze without a verification call is too blunt for a known traveller who uses a VPN.
 - Meanwhile Thao's account kept being charged until Sep 25.
 
@@ -127,6 +153,6 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 - Amount flag: ≥3× the customer's median. The median is itself distorted by fraud rows.
 - IP range: /24, because a /16 is too broad.
 - Device IDs are trimmed and upper-cased.
-- No offline IP geolocation is available.
+- IP holders come from an RDAP registry snapshot (2026-12-05) stored in the code. The registry country is where the block is registered, a coarse proxy for location: a CDN or VPN exit is used far from where it is registered. No commercial IP geolocation is used.
 - Labels are inferred. Only #20 is disputed.
 - The location field is read as reported. If it turns out to be IP-geocoded, location-based context (including #9's "near home") weakens.
