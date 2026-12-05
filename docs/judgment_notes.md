@@ -1,6 +1,6 @@
 # Judgment notes
 
-This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, and how I used and filtered AI output in J10–J11. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
+This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, how I used and filtered AI output in J10–J11, and what I took from an external review in J12. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
 
 ## Part 1 – Judgment calls
 
@@ -72,7 +72,7 @@ What remains is "new device, abroad", which is a profile deviation, not proof. C
 
 ### J7. Location and local time are context, not evidence
 
-Coordinates are matched to a small hand-built list of reference places (within 100 km), and GMT+7 is converted to that place's legal time zone (Appendix 1B in `1_appendix.md`). This corrects misleading readings: the Washington session happened on a Saturday morning around 09:30 local time, not at 20:30. It also shows that Minh's Changi-evening to Tokyo-morning sequence fits an overnight flight.
+Coordinates are matched to a small hand-built list of reference places (within 100 km), and GMT+7 is converted to that place's legal time zone (Appendix 1B in `1_appendix.md`). This corrects misleading readings: *if* the GPS is genuine, the Washington session happened on a Saturday morning around 09:30 local time, not at 20:30. That "if" matters: every Washington coordinate is 2–104 m from the White House, a typical default or spoofed value, so the code now flags it as a data WARNING and the local time stays conditional. It also shows that Minh's Changi-evening to Tokyo-morning sequence fits an overnight flight.
 
 I keep it as context only, for three reasons:
 - the source of the location field is unknown (#6 shows it can be implausible);
@@ -88,7 +88,7 @@ The code enforces this: the place and time columns never feed into `screening_re
 | Decision | What I chose | Trade-off I accept |
 |---|---|---|
 | Which rule | **Both, in different roles**: B for manual review; A never in the review queue, shadow first, later at most a conditional step-up (tier 4) | A's headline 75% recall is mostly left unused. As a manual queue it adds only 2–4 frauds a day, and I prefer that to burdening 1,000+ honest customers |
-| Rule A's action | No shared queue and no mass step-up. Tier 4 = A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× median), shadow until it passes go-live criteria | A ring that copies the victim's usual device passes tier 4. I dropped the "A + usual device + first vendor" branch to protect travellers like Minh |
+| Rule A's action | No shared queue and no mass step-up. Tier 4 = A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× the median of *earlier* transactions), shadow until it passes go-live criteria | A ring that copies the victim's usual device passes tier 4. I dropped the "A + usual device + first vendor" branch to protect travellers like Minh |
 | Go-live criteria | ≥ 14 shadow days, ≥ 20% precision on an investigated sample, ≤ 500/day | These thresholds are my judgment, not derived from the brief. They need review once real shadow data exists |
 | Spare review capacity | ~50 slots go to the new signal, not to A-only flags | The card-testing signal's real volume and precision are unknown until shadow data exists |
 | New signal | **Card testing** (burst of small charges on an unfamiliar device, then cash-out), chosen from three candidates | It is silent on Thao-style drains with no tests, so other layers must cover them (`2_detection_design.md` §2.2.7) |
@@ -127,3 +127,22 @@ The practice behind these changes: every number in the write-ups comes from code
 ### J11. How I used AI tools (paragraph for the write-up)
 
 I used an AI coding assistant to draft code, tests and first versions of the analysis. I then checked its output against the data and my own reasoning. I kept what I could verify by running code. I rejected what relied on weak or circular evidence: for example, the AI wanted to read meaning into the invalid IP of #9 and to label #4 and #6 as fraud based only on Thao's general complaint, and I kept all three as `can't tell`. In Part 2 it proposed sending every Rule A flag to automatic OTP. I disagreed, because that would add friction for over a thousand honest customers a day, mostly travellers like Minh. I narrowed Rule A to a conditional, shadow-first tier instead.
+
+### J12. What I took from an external review, and what I kept
+
+A senior analyst reviewed Parts 1–2. I re-checked every claim against the data or an RDAP lookup before acting on it.
+
+| Review point | What I did |
+|---|---|
+| A duplicated `transaction_id` still linked and entered the speed check; a blank id emptied the SQL device query; an unknown customer still linked | Accepted. A missing, non-integer or duplicated id, or an unknown customer, is now a **row-key ERROR**: the row never links and never enters speed (Python and SQL). Tests cover each case |
+| Amounts written as "4,800,000" were rejected | Accepted. Thousands separators are stripped on load |
+| No IP-ownership lookup | Accepted. A dated RDAP snapshot (`ip_registry.py`): 156.33.x is the US Senate, 13.32.x Amazon CloudFront, 98.139.x Yahoo, 173.166.x Comcast business, 103.252.200.x MyRepublic SG. Shown as **context**, like place and local time, not as a new evidence line |
+| The Washington coordinates are the White House | Accepted. A known-coordinate check now raises a WARNING; the Washington place and local time are conditional (J7) |
+| Rule A can be replayed | Accepted. Replayed with the registry country as a coarse proxy (`rules.rule_a_replay`) |
+| Tier-4 routing used a median that looked ahead | Accepted. It now uses only the median of earlier transactions |
+| Device churn cited in Part 2 but not Part 1, and miscounted | Accepted. Part 1 now has the churn paragraph; the count is 7 distinct devices, not 8 |
+
+What I kept:
+- **No verdict changes.** The IP holders and the White House point weaken location, local time and IP-vs-GPS readings, but the fraud verdicts rest on device links, which do not depend on them.
+- **#4, #6, #7, #9 and #15 stay `can't tell`.** A Comcast business IP shared by #4 and #15 is a reason to ask, not a link to the ring.
+- **The combined rule decision.** I made it explicit in one line (B in the review queue now, A in shadow and later a conditional step-up) rather than switching to "B only".

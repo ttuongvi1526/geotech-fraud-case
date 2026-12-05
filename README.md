@@ -22,17 +22,18 @@ geotech-fraud-case/
 │   ├── evidence/                     Part 1 (python -m fraudcase.evidence)
 │   │   ├── __main__.py
 │   │   ├── analysis.py               feature table, screening, evidence report
-│   │   ├── data_quality.py           field validation: ERROR (excluded) vs WARNING
-│   │   ├── geo.py                    distance, implied speed, place and local time
+│   │   ├── data_quality.py           field validation: ERROR (excluded) vs WARNING, row-key check
+│   │   ├── geo.py                    distance, implied speed, place, country and local time
+│   │   ├── ip_registry.py            IP holder snapshot (RDAP, dated), context only
 │   │   ├── sql_links.py              shared device / IP queries on in-memory SQLite
 │   │   └── sql/
 │   │       ├── shared_devices.sql    devices used by more than one customer
 │   │       └── shared_ips.sql        exact IPs used by more than one customer
 │   └── detection/                    Part 2 (python -m fraudcase.detection)
 │       ├── __main__.py
-│       ├── report.py                 rule metrics, Rule B replay, card testing, routing
+│       ├── report.py                 rule metrics, Rule A and B replay, card testing, routing
 │       ├── rule_metrics.py           precision, recall, lift, A-B overlap bounds
-│       ├── rules.py                  Rule B replay, tier routing, tier-4 go-live check
+│       ├── rules.py                  Rule A and B replay, tier routing, tier-4 go-live check
 │       └── card_testing.py           card-testing signal: early warning + cash-out
 ├── tests/
 │   ├── part1/
@@ -71,13 +72,14 @@ $env:PYTHONPATH = "src"
 python -m fraudcase.evidence
 ```
 
-Writes the full feature table to `output/evidence_features.csv` and prints six sections:
+Writes the full feature table to `output/evidence_features.csv` and prints seven sections:
 1. data errors;
 2. impossible-travel pairs;
 3. device and IP links;
 4. `needs_investigation` rows with reasons;
 5. `baseline_candidate` rows;
-6. place and local time outside the home city (context only).
+6. place and local time outside the home city (context only);
+7. IP holders from a dated registry snapshot (context only).
 
 ## Part 1 – SQL links
 
@@ -94,11 +96,12 @@ A `dq_errors` table, built from the same validation rules as the Python code, ke
 python -m fraudcase.detection
 ```
 
-Prints four sections:
+Prints five sections:
 1. Rule A vs Rule B metrics and overlap bounds;
-2. Rule B replayed on the case data;
-3. card-testing bursts, with the early-warning point and any cash-out;
-4. tier routing for the case data.
+2. Rule A replayed on the case data (IP registry country vs GPS country);
+3. Rule B replayed on the case data;
+4. card-testing bursts, with the early-warning point and any cash-out;
+5. tier routing for the case data.
 
 ## Tests
 
@@ -109,9 +112,9 @@ python -m pytest
 | File | Covers |
 |---|---|
 | `part1/test_data_quality.py` | validation rules, duplicate ids; ERROR values never produce distance, speed or links |
-| `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries, new rows with a bad time, an unlisted home city or a bad amount |
+| `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries, White House coordinate warning, IP holders, new rows with a bad time, an unlisted home city, a bad or comma-formatted amount, a duplicate or blank id, or an unknown customer |
 | `part2/test_rule_metrics.py` | metrics, overlap bounds, input validation |
-| `part2/test_rules.py` | Rule B replay, tier routing, tier-4 go-live criteria |
+| `part2/test_rules.py` | Rule A and B replay, tier routing (prior-only median), tier-4 go-live criteria |
 | `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data (including ERROR device ids and duplicate ids), empty input |
 
 ## Running on new transactions
@@ -128,6 +131,9 @@ python -m fraudcase.detection --data data_new
 
 Things to know:
 - `transactions.csv` has no trailing newline, so start the new row on its own line.
-- Invalid values (including a bad time or amount, a malformed device id and a duplicated `transaction_id`) are reported as data errors and excluded, rather than crashing the run.
+- Invalid values (including a bad time or amount, a malformed device id) are reported as data errors and excluded, rather than crashing the run.
+- A missing, non-integer or duplicated `transaction_id`, or a customer not in `customers.csv`, is a row-key error: the row is reported but never links and never enters the speed check.
+- Amounts may be written with thousands separators (`4,800,000`).
+- An IP outside `evidence.ip_registry.REGISTRY` has no holder; add the block from an RDAP lookup if needed.
 - A new customer whose home city is not in `evidence.analysis.HOME_COORDS` is screened with the reason "home city … not in HOME_COORDS". Add the city's coordinates there to get a distance from home.
 - A place not in `geo.REFERENCE_PLACES` gets solar time instead of a time-zone conversion.
