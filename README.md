@@ -2,6 +2,19 @@
 
 Intern case study: account takeover at GeoTech (September 2020).
 
+## The case in brief
+
+In September 2020, Thao found many card transactions she did not make and asked GeoTech for help. GeoTech pulled 21 transactions from her and from two other customers its system flagged that month:
+- **Minh**, a traveller whose card the bank froze;
+- **Lan**, who disputed one charge (#20).
+
+The data contains deliberate traps: invalid values, spoofed-looking locations and misleading labels. The task has three parts:
+1. **Read the evidence.** Give a verdict per transaction, map how the cases connect, and judge the card freeze.
+2. **Design detection.** Choose between two rules under limited review capacity, and add one new signal.
+3. **Design an AI agent.** Review an AI-written case summary, then design an agent that investigates disputes with tools, grounding checks and hand-offs to a human. This part is design only.
+
+**Start with [`WRITEUP.md`](WRITEUP.md)** (3 pages). It links to the detailed documents below.
+
 | Case part | Command | Write-up |
 |---|---|---|
 | Part 1 – Read the evidence | `fraudcase.evidence`, `fraudcase.evidence.sql_links` | [`docs/1_evidence_analysis.md`](docs/1_evidence_analysis.md), appendix [`docs/1_appendix.md`](docs/1_appendix.md) |
@@ -15,6 +28,7 @@ Code, tests and docs are grouped by case part, so Part 1 and Part 2 files sit to
 
 ```text
 geotech-fraud-case/
+├── WRITEUP.md                        the answers in 3 pages, linking to docs/
 ├── data/                             raw input, never modified
 │   ├── customers.csv
 │   └── transactions.csv
