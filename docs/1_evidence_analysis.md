@@ -48,6 +48,18 @@ A plausible speed does not clear a row either. #2 is in Hai Phong, only 15 km/h 
 | IP 173.166.164.121 (SQL) | Thao #4 · Minh #15 | cross-customer |
 | device `BC:3D:85:22:19:BC` · IP /24 156.33.241.x | Thao #3, #10 · #2, #5, #10 | within Thao |
 
+Code output behind the two strongest rows of this table (`python -m fraudcase.evidence.sql_links`):
+
+```text
+=== shared_devices.sql ===
+        device_id  n_customers customers  n_transactions transaction_ids  first_seen_gmt7   last_seen_gmt7
+A8:20:66:58:8D:41            2  Thao,Lan               6 2,8,17,18,19,20 2020-09-05 20:40 2020-09-19 20:50
+
+=== shared_ips.sql ===
+     ip_address  n_customers customers transaction_ids
+173.166.164.121            2 Thao,Minh            4,15
+```
+
 These define the **attack cluster**: Thao #2, #3, #5, #8, #10 and Lan #17–20. On Sep 19 device `A8:20…` alternated between accounts (Lan 20:31, 20:33, 20:36 → Thao 20:42 → Lan 20:50), 11.5 m apart. That is one operator working two accounts.
 
 **Place and local time are context only** ([Appendix 1B](1_appendix.md#appendix-1b--place-and-local-time-estimates-context-not-evidence)). Coordinates are matched to a small hand-built list of reference places, and GMT+7 is converted to that place's legal time zone. Two things they make clear:
@@ -95,7 +107,9 @@ Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but
 
 **Thao and Lan were hit by the same operator. Minh is linked by one unresolved IP.**
 
-**Freeze on Sep 12.** There is no log of which rule fired, so I cannot state the cause. The response can still be judged:
+**Was the bank right to freeze Minh's card on Sep 12? No, not as it was done.** Checking Minh was reasonable, because #15 shares an unexplained IP with Thao's #4. A hard freeze with no verification step was not.
+
+There is no log of which rule fired, so I cannot state the cause. The response can still be judged:
 - A hard freeze without a verification call is too blunt for a known traveller who uses a VPN.
 - Meanwhile Thao's account kept being charged until Sep 25.
 
@@ -106,6 +120,7 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 ## 1.6 Assumptions
 
 - Home city: within 50 km of the city centre.
+- "Previous transaction" for distance and speed means the customer's previous transaction **with a valid location**. A row whose location is an ERROR (#7) gets no distance or speed, and the next row (#8) is compared with the last valid one (#6), so an invalid value never enters the distance maths.
 - Speed bands: ≤150 km/h plausible on the ground, ≤1,000 km/h plausible by air, above that impossible. These apply to the straight-line lower bound.
 - Amount flag: ≥3× the customer's median. The median is itself distorted by fraud rows.
 - IP range: /24, because a /16 is too broad.
