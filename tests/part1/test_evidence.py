@@ -206,3 +206,14 @@ def test_white_house_coordinates_are_a_warning_not_an_error(features):
     flagged = features.index[features["dq_warning_fields"].str.contains("location")].tolist()
     assert flagged == [3, 5, 8, 17, 18, 19, 20]
     assert features.loc[flagged, "dq_error_fields"].eq("").all()
+
+
+def test_ip_holders_from_registry_snapshot(features):
+    assert features.loc[[2, 5, 8, 10, 17, 20], "ip_holder"].eq("United States Senate").all()
+    assert features.loc[3, "ip_kind"] == "datacenter / CDN"
+    assert features.loc[12, "ip_registry_country"] == "SG"
+    assert pd.isna(features.loc[9, "ip_holder"])                        # ERROR IP: no lookup
+
+
+def test_ip_holder_does_not_affect_screening(features):
+    assert not any("Senate" in s or "datacenter" in s for s in features["screening_reasons"])

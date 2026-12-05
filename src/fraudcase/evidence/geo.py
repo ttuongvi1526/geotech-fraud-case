@@ -103,6 +103,11 @@ REFERENCE_PLACES = [
     ("Vinnytsia region, UA", 49.2331, 28.4682, "Europe/Kiev"),
 ]
 PLACE_MATCH_KM = 100
+PLACE_COUNTRY = {
+    "Ho Chi Minh City, VN": "VN", "Hanoi, VN": "VN", "Hai Phong, VN": "VN",
+    "Singapore (Changi Airport)": "SG", "Tokyo, JP": "JP", "Washington, DC, US": "US",
+    "Melbourne, AU": "AU", "Vinnytsia region, UA": "UA",
+}
 GMT7 = timezone(timedelta(hours=7))
 
 
@@ -113,6 +118,12 @@ def estimate_place(lat: float, lon: float) -> tuple[str | None, str | None, floa
     if km > PLACE_MATCH_KM:
         return None, None, km
     return best[0], best[3], km
+
+
+def estimate_country(lat: float, lon: float) -> str | None:
+    """Country code of the matched reference place, or None (open ocean, unlisted place)."""
+    name, _, _ = estimate_place(lat, lon)
+    return PLACE_COUNTRY.get(name) if name else None
 
 
 def estimate_local_time(time_gmt7: pd.Timestamp, lat: float, lon: float) -> tuple[str, str]:

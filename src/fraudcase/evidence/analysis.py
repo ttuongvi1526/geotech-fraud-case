@@ -13,7 +13,14 @@ from pathlib import Path
 import pandas as pd
 
 from fraudcase.evidence.data_quality import add_quality_flags
-from fraudcase.evidence.geo import add_travel_features, estimate_local_time, estimate_place, haversine_km
+from fraudcase.evidence.geo import (
+    add_travel_features,
+    estimate_country,
+    estimate_local_time,
+    estimate_place,
+    haversine_km,
+)
+from fraudcase.evidence.ip_registry import SNAPSHOT_DATE, lookup
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -96,6 +103,12 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
         rows.append((place or "no reference place", km, local, basis))
     cols = ["place_estimate", "place_match_km", "local_time_est", "local_time_basis"]
     out[cols] = pd.DataFrame(rows, columns=cols, index=out.index)
+
+    # Context only: who holds the IP block (registry snapshot) and the GPS country.
+    owners = [lookup(ip) if ok else (None, None, None) for ip, ok in zip(out["ip_address"], out["ip_valid"])]
+    out[["ip_holder", "ip_kind", "ip_registry_country"]] = pd.DataFrame(owners, index=out.index)
+    out["gps_country"] = [estimate_country(lat, lon) if ok else None
+                          for lat, lon, ok in zip(out["latitude"], out["longitude"], out["location_valid"])]
     return out
 
 
@@ -218,6 +231,13 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
         place = r.place_estimate if isinstance(r.place_estimate, str) else "location invalid"
         local = r.local_time_est if isinstance(r.local_time_est, str) else "-"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.time_gmt7} GMT+7 -> {local:<27} {place}")
+
+    lines += ["", f"[7] IP holders (registry snapshot {SNAPSHOT_DATE}) - context only, not evidence"]
+    for ip, g in df[df["ip_valid"]].groupby("ip_address", sort=False):
+        r = g.iloc[0]
+        holder = (f"{r.ip_holder} ({r.ip_kind}, {r.ip_registry_country})"
+                  if isinstance(r.ip_holder, str) else "not in snapshot")
+        lines.append(f"  {ip:<16} {holder:<45} {_ids(g)}")
     return "\n".join(lines)
 
 
