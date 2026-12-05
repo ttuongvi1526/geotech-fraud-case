@@ -87,7 +87,7 @@ The code enforces this: the place and time columns never feed into `screening_re
 
 | Decision | What I chose | Trade-off I accept |
 |---|---|---|
-| Which rule | **Both, in separate tiers**: B for manual review, A only as a conditional, shadow-first signal | A's headline 75% recall is mostly left unused. As a manual queue it adds only 2–4 frauds a day, and I prefer that to burdening 1,000+ honest customers |
+| Which rule | **Both, in different roles**: B for manual review; A never in the review queue, shadow first, later at most a conditional step-up (tier 4) | A's headline 75% recall is mostly left unused. As a manual queue it adds only 2–4 frauds a day, and I prefer that to burdening 1,000+ honest customers |
 | Rule A's action | No shared queue and no mass step-up. Tier 4 = A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× median), shadow until it passes go-live criteria | A ring that copies the victim's usual device passes tier 4. I dropped the "A + usual device + first vendor" branch to protect travellers like Minh |
 | Go-live criteria | ≥ 14 shadow days, ≥ 20% precision on an investigated sample, ≤ 500/day | These thresholds are my judgment, not derived from the brief. They need review once real shadow data exists |
 | Spare review capacity | ~50 slots go to the new signal, not to A-only flags | The card-testing signal's real volume and precision are unknown until shadow data exists |

@@ -28,9 +28,11 @@ So A adds almost nothing as a manual queue.
 - it misses all of Thao's transactions. Each fraud lifts her average, so no charge exceeds 3× it (ratios 0.8–2.0×);
 - it misses the card tests #17–19, which are small.
 
-### 2.1.2 Decision: both rules, in separate tiers
+### 2.1.2 Decision: both rules, in different roles
 
-Neither a single shared queue nor mass card freezes. Each population gets the action its precision justifies (`rules.route_alert`):
+**Answer: deploy both, but not in the same way.** B goes to manual review: it fits within capacity at 36% precision. A stays out of the review queue: at 10% precision it would need 5× the review capacity, and its A-only flags are only 4.3–8.5% fraud. A runs in shadow and reaches customers later only as a narrow, conditional step-up (tier 4), once shadow data proves it.
+
+The tiers below show how this works. Neither a single shared queue nor mass card freezes. Each population gets the action its precision justifies (`rules.route_alert`):
 
 | Tier | Population | Action | Uses review capacity? |
 |---|---|---|---|
@@ -122,8 +124,10 @@ No other row fires. A hold at #19 would have stopped the 4.8M charge. The signal
 
 ### 2.2.4 Why A and B miss it
 
-- B requires an amount above 3× the average, so test charges can never trigger it.
-- A looks only at IP vs GPS within one transaction. Here both pointed to Washington.
+**What is new.** B does catch the cash-out #20 (153.6× Lan's prior average). The signal's own contribution is the burst #17–19 and the **early warning at #19**, which come 14 minutes before the loss. Both rules miss those.
+
+- B requires an amount above 3× the average, so test charges can never trigger it (#17–19 are 0.1–0.6×).
+- A cannot be replayed here, because it needs an IP-country lookup. GPS puts the session in Washington, and the IPs (156.33.242.x) are probably in the US as well, so A probably stays silent. **This is an assumption, not a measurement.** Even if A did fire, it judges each transaction alone, so it could not see "three small charges, then a large one".
 - Customers rarely report tiny charges, so card testing is nearly **invisible in report-based labels**. That is the blind spot described in §2.1.5.
 
 ### 2.2.5 False positives on honest customers
