@@ -1,0 +1,369 @@
+# Part 3 – Design the AI investigation agent
+
+This part is design only: there is no runnable code, model or API key. Every fact about #20 comes from the case data and the Part 1–2 outputs (`python -m fraudcase.evidence`, `fraudcase.evidence.sql_links`, `fraudcase.detection`). Each proposed tool is a thin wrapper around a module that is already tested.
+
+**Design principles.** The agent is **read-only**: it proposes actions and an analyst approves them. Tools gather all facts **before** the model writes anything, and every claim **cites** a tool call. The model does **no maths**. Confidence is **high/medium/low**, never a percentage. Location and local time are **context, not evidence**. When evidence conflicts, data is broken or a check fails, the **human decides**.
+
+---
+
+## 3.1 Review of the agent's summary for #20
+
+### 3.1.1 Sentence by sentence
+
+| Claim | Verdict | Error type | Why |
+|---|---|---|---|
+| "Verdict: FRAUD" | **Accept** | – | #20 is fraud. The device is shared with Thao's fraud, #20 follows a card-testing burst, and Lan disputed it. |
+| "(confidence 98%)" | Reject | False precision | Nothing produces the number: there are no labelled outcomes to calibrate a percentage, and most of the supporting claims below are wrong. The evidence does support `high`. |
+| "made in Washington, D.C." | Accept as *what the record says*, not as a fact | Taken at face value | The coordinates are **97 m from the White House**, a typical default or spoofed point, and the IP block belongs to the **US Senate**. The data shows the session *claims* to be in Washington; where the person really was is unknown. |
+| "at 8:50 PM local time" | Reject | Wrong computation | 20:50 is the recorded **GMT+7** time. Even if the coordinates were real, local time would be **09:50 AM** (UTC−4) on Sat 19 Sep. Because the location is doubtful, the honest answer is "local time unknown". |
+| "an unusual hour for this customer" | Reject | Unsupported inference | It rests on the wrong time. Lan's two legit purchases are no baseline for her usual hours, and time of day is weak evidence anyway. |
+| "Device A8:20:66:58:8D:41 has never been seen on any account before" | Reject | **False fact** | The device made Thao's #2 (5 Sep) and #8 (19 Sep 20:42, **8 minutes before #20**), and Lan's #17–19. The summary states the opposite of the strongest evidence in the case. |
+| "IP 156.33.242.9 …" | Reject | Wrong entity | 156.33.242.9 is Thao's #8. #20 used **156.33.242.12**. The agent copied a value from another transaction. |
+| "… is a known VPN address" | Reject | Unsupported and wrong | No IP-intelligence source is cited. The registry (RDAP) lists 156.33.0.0/16 as a **US Senate** government block, not a VPN service. Shoppers do not use Senate addresses, so the value is more likely spoofed or synthetic. That weakens the IP; it does not make it a "VPN". |
+| "The customer has a history of chargebacks" | Reject | **Fabrication, harmful** | Lan's only dispute on record is #20 itself. The claim casts suspicion on the victim. |
+| "Recommended action: block the device" | Accept, but extend it | Too narrow | Block `A8:20…` on **every** account, link the case to Thao's, and search other customers for the device and the 156.33.241–242.x range. |
+| "… and close the customer's account" | Reject | **Harmful action** | Lan is the victim. Closing her account punishes her and destroys the investigation trail. The right actions are a refund after confirming with her, card reissue and a credential reset. |
+
+**Score:** 1 claim accepted, 2 accepted only with a caveat or extension, 8 rejected.
+
+### 3.1.2 Is the verdict right? Is the reasoning right?
+
+- **The verdict is right**: #20 is fraud.
+- **The reasoning is wrong.** The summary reaches the right answer through three false facts, one fabrication, one wrong computation, one location taken at face value and one harmful recommendation. It never mentions the real evidence. This is the most dangerous failure mode, being **right for the wrong reasons**. Analysts who see correct verdicts learn to trust the text. The next time the same reasoning produces a wrong verdict, nobody checks it.
+
+### 3.1.3 Important evidence the summary missed
+
+```mermaid
+graph LR
+    subgraph Lan["Lan's account"]
+        L16["16 Circle K, Hanoi<br/>usual device"]
+        L17["17-19 Steam 10k/10k/20k<br/>20:31-20:36 GMT+7"]
+        L20["20 Apple 4.8M<br/>20:50 GMT+7 - DISPUTED"]
+        L21["21 Highlands, Hanoi<br/>next morning, usual device"]
+    end
+    subgraph Thao["Thao's account"]
+        T2["2 Apple 2M<br/>5 Sep"]
+        T8["8 Lazada 2M<br/>20:42 GMT+7"]
+    end
+    D(("device<br/>A8:20:66:58:8D:41"))
+    IP(("IP range<br/>156.33.242.x"))
+    D --- L17
+    D --- L20
+    D --- T2
+    D --- T8
+    IP --- L17
+    IP --- L20
+    IP --- T8
+    L17 -->|"card test, then cash-out 14 min after the warning"| L20
+    L20 -.->|"impossible-travel pair: 20 is the side that breaks the profile"| L21
+```
+
+| Missing evidence | Why it matters |
+|---|---|
+| **Card-testing burst**: #17–19, then #20 fourteen minutes after the early warning at #19 | This is the attack pattern. Lan did not dispute #17–19, so they are never refunded unless the agent finds them. |
+| **Cross-account link** to Thao (#2, #8) through the same device | The same operator hit two victims. The two cases must be linked, and other customers searched. |
+| **Interleaving**: Lan 20:31–20:36, Thao 20:42, Lan 20:50 | One operator switched between accounts in real time. |
+| **Lan's real profile**: usual device `D8:BB…`, home in Hanoi, #21 at home the next morning on a VNPT IP | Confirms Lan is genuine. The #20 → #21 impossible-travel pair points at #20. |
+| **Amount**: 4.8M is 153.6× her prior average, at a vendor she had not used before | Supports a cash-out. The ratio must come from a tool. |
+| **Data warnings**: the coordinate is a White House default; the IP holder is a government block | The location and the IP are probably spoofed. The verdict must rest on the device link and the behaviour, not on Washington. |
+
+### 3.1.4 What a good summary looks like
+
+```text
+verdict: fraud
+confidence: high
+evidence:
+  - claim: device A8:20:66:58:8D:41 used on 2 accounts (Thao #2, #8; Lan #17-20)
+    | source: lookup_entity_links.accounts (call 3)
+  - claim: card-testing burst #17-19 (3 charges <= 50k in 5 min), early warning at #19;
+    #20 is the cash-out 14 min later | source: detect_patterns.bursts (call 5)
+  - claim: device is not Lan's usual device (D8:BB:2C:71:0E:5A)
+    | source: get_transaction_context.profile.usual_device (call 1)
+  - claim: amount 4.8M = 153.6x her prior average, first purchase at Apple
+    | source: get_transaction_context.history_stats (call 1)
+  - claim: impossible-travel pair #20 -> #21; #20 is the side that breaks the profile
+    | source: detect_patterns.travel_pairs (call 5)
+context (not evidence):
+  - coordinates 97 m from the White House: WARNING, possible default or spoofed point
+    | source: geo_time.dq_warnings (call 2); local time 09:50 UTC-4 only if genuine
+  - IP 156.33.242.12 holder: United States Senate (government), registry snapshot
+    | source: ip_intel (call 4)
+related_transactions: #17-19 (undisputed card tests); Thao #2, #8 (same device); #21 (Lan, genuine)
+not_verified: where the session really was; whether the IP is spoofed
+recommended_action (for the analyst to approve): confirm with Lan, then refund #17-20,
+  reissue the card, reset credentials; block device A8:20... on all accounts;
+  link to Thao's case; search all customers for the device and 156.33.241-242.x
+```
+
+---
+
+## 3.2 Agent flow
+
+### 3.2.1 End-to-end flow
+
+```mermaid
+flowchart TD
+    A(["Disputed transaction id"]) --> B{"Intake: case exists<br/>and id valid?"}
+    B -- no --> H1[["needs_human: bad input"]]
+    B -- yes --> C["Gather facts: orchestrator calls all 5 tools"]
+    C --> D{"Any tool failed or<br/>returned inconsistent data?"}
+    D -- yes --> H2[["needs_human: tool failure"]]
+    D -- no --> E{"Pre-check: decisive field<br/>is ERROR, or evidence<br/>lines conflict?"}
+    E -- yes --> H3[["needs_human: conflict or broken data"]]
+    E -- no --> F["LLM drafts structured summary<br/>every claim cites a tool call"]
+    F --> G{"Grounding check<br/>deterministic, outside the model"}
+    G -- fail, retries left --> R["Revise using the checker's<br/>error list, max 2 times"]
+    R --> F
+    G -- fail, no retries --> H4[["needs_human: cannot ground"]]
+    G -- pass --> P{"Policy check:<br/>action allowed for verdict?"}
+    P -- no --> H5[["needs_human: action not allowed"]]
+    P -- yes --> O(["Return summary to analyst"])
+    O --> X["Analyst approves, edits<br/>or rejects every action"]
+```
+
+| Step | What happens | Tools | Self-check | Hands off when |
+|---|---|---|---|---|
+| 1. Intake | Validate the id and load the case | – | id exists and belongs to a dispute | input invalid or case missing |
+| 2. Gather | Fetch every fact **before** writing. The orchestrator, not the model, picks the tools, so the model cannot skip the device lookup. | all 5 | each tool returns `ok`, a source and an as-of date | a tool fails, or two tools disagree |
+| 3. Pre-check | Read the data-quality flags and the direction of the evidence | – | no decisive field is ERROR; evidence lines agree | conflict, or a broken decisive field (#9's IP) |
+| 4. Draft | Verdict, confidence and evidence in a fixed schema | – | – | – |
+| 5. Grounding | A deterministic checker verifies every claim and the completeness checklist (§3.4) | re-reads tool outputs | citation, value match, recompute, absolutes, data quality, rubric | still failing after 2 revisions |
+| 6. Policy | Action allow-list per verdict | – | no closing a victim's account, no auto-execution | action outside policy |
+| 7. Return | Summary to the analyst | – | – | – |
+
+### 3.2.2 Sequence for #20
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Q as Case queue
+    participant O as Orchestrator
+    participant T as Tools (read-only)
+    participant M as LLM
+    participant G as Grounding checker
+    participant A as Analyst
+    Q->>O: dispute on txn 20
+    O->>T: get_transaction_context(20)
+    T-->>O: txn, Lan profile, history, disputes = [20], DQ flags
+    O->>T: geo_time(38.8973, -77.0375, 2020-09-19 20:50 GMT+7, prev = 19)
+    T-->>O: Washington DC, 09:50 UTC-4, WARNING: 97 m from the White House
+    O->>T: lookup_entity_links(device A8:20...)
+    T-->>O: Thao 2, 8 and Lan 17-20
+    O->>T: ip_intel(156.33.242.12)
+    T-->>O: United States Senate, government, US, snapshot 2026-12-05
+    O->>T: detect_patterns(Lan, 20)
+    T-->>O: burst 17-19, cash-out 20, travel pair 20-21
+    O->>M: tool outputs + system prompt
+    M-->>O: draft summary with citations
+    O->>G: draft + tool outputs
+    alt a claim fails
+        G-->>O: error list
+        O->>M: revise (max 2)
+    else all claims pass
+        G-->>O: pass
+    end
+    O->>A: summary + proposed actions
+    A-->>O: approve / edit / reject
+```
+
+### 3.2.3 When the agent stops and hands over
+
+| Trigger | Example in this case | Why a human |
+|---|---|---|
+| A decisive field is ERROR | #9's IP `156.33.341.9`; #7's latitude | The deciding fact is missing, so any verdict would be a guess |
+| Evidence lines conflict | #15: usual device and home GPS, but an IP shared with Thao's #4 | A judgment call, not a lookup |
+| A tool fails or tools disagree | `ip_intel` times out | The agent cannot know which source is right |
+| Fewer than 2 grounded, independent lines | Only "new device" (#4, #6) | Not enough to conclude |
+| Possible customer involvement | The shared device first appears on the reporter's own account | Sensitive; needs an investigator |
+| Grounding fails after 2 revisions | – | The model is not converging on true statements |
+| Action outside policy | Closing the victim's account | That is what the policy is for |
+
+---
+
+## 3.3 Tools
+
+| Tool | Input | Returns | Mistake in the #20 summary it prevents |
+|---|---|---|---|
+| `get_transaction_context` | txn id, look-back window | The transaction; the customer profile (home, usual device); other transactions in the window; dispute history; history stats (prior average, first purchase at the vendor); data-quality flags per field | "History of chargebacks": disputes = [#20]. "Unusual hour": shows there is no baseline. Also brings in #17–19 and #21. |
+| `geo_time` | lat, lon, GMT+7 time, optional previous txn | Place and match distance; local time with its basis; distance, implied speed and band vs the previous txn; **coordinate warnings** (known default points, ocean, invalid) | "8:50 PM local time": returns 09:50 UTC−4 **and** the White House warning, so the time is marked conditional |
+| `lookup_entity_links` | device id, IP or IP /24 | Every account and transaction that used it, with first and last seen times | "Never been seen on any account before": returns Thao #2, #8 and Lan #17–20 |
+| `ip_intel` | IP address, taken from the transaction record | Holder, kind (residential / datacenter / government / VPN), registry country, source and snapshot date; `unknown` if not covered | "Known VPN address": returns *US Senate, government*. It also blocks the wrong IP, because its input comes from #20's record and the checker compares the two. |
+| `detect_patterns` | customer id, txn id | Card-testing bursts (early warning, cash-out); impossible-travel pairs with the side that breaks the profile; shared-device links | Missing the card-testing burst; blaming #21 for the travel pair |
+
+**Every tool follows the same contract**, so the agent cannot quietly fill gaps:
+- it is deterministic and unit-tested;
+- missing data returns `unknown` with a reason, never a plausible default;
+- every result carries its source and as-of date;
+- ERROR and WARNING flags are returned with the value, never silently "fixed";
+- it is read-only and scoped to this case's customer and the entities linked to it.
+
+**Where the tools come from.** All five map onto existing, tested code. Appendix 1C's manual next steps become tool calls.
+
+| Tool | Repo module | Appendix 1C step it automates |
+|---|---|---|
+| `get_transaction_context` | `evidence/analysis.py`, `evidence/data_quality.py` | "delivery address", dispute history |
+| `geo_time` | `evidence/geo.py`, `data_quality.check_location` | "find how the location field is produced" (flags defaults) |
+| `lookup_entity_links` | `evidence/sql_links.py` + `sql/` | "search device `D0:77…` across GeoTech" |
+| `ip_intel` | `evidence/ip_registry.py` (dated RDAP snapshot); a live IP-intelligence feed in production | "ASN of 173.166.164.121" |
+| `detect_patterns` | `detection/card_testing.py`, `detection/rules.py`, `evidence/geo.py` | – |
+
+**Why the agent must never do distance or time maths itself:**
+1. **Models predict text; they do not calculate.** Time zones, daylight saving and spherical distance are exactly where they slip. "8:50 PM local" is this error: the model treated the GMT+7 timestamp as local time.
+2. **Reproducibility.** A tool gives the same answer on every run and is covered by unit tests. A model's arithmetic can change between runs and prompts.
+3. **Auditability.** The grounding check can verify a number that came from a tool call. A number the model computed has no source to check against.
+4. **The procedure matters as much as the arithmetic.** Even when the sums are right, a model can compare the wrong pair of transactions or use the wrong zone. A tool also fixes the procedure, for example "compare with the previous valid transaction" and "flag a default coordinate before converting time".
+5. **Separation of duties.** The model *explains* facts; tools *produce* them.
+
+---
+
+## 3.4 Grounding check
+
+Free text cannot be checked reliably, so the model fills a schema, one claim per evidence line:
+
+```text
+claim:    "device A8:20:66:58:8D:41 used on 2 accounts"
+type:     entity_link          # entity_link | value | computed | absolute | context
+entities: {device: "A8:20:66:58:8D:41", accounts: 2}
+source:   {tool: lookup_entity_links, call_id: 3, field: accounts}
+```
+
+A deterministic checker, running outside the model, applies these rules:
+
+| # | Check | Rule | Level |
+|---|---|---|---|
+| 1 | Citation | Every claim cites a tool call made in this case | claim |
+| 2 | Value match | Every id, IP, device, amount and time equals the cited tool output and the disputed transaction's record | claim |
+| 3 | Recompute | A `computed` claim must equal the tool's number; it is never accepted from text | claim |
+| 4 | Absolutes | "never", "known", "always", "history of" need explicit support, e.g. a link count of 0 for "never seen" | claim |
+| 5 | Data quality | A value flagged ERROR cannot be cited. A value flagged WARNING may appear only as `context`, with its warning | claim |
+| 6 | Confidence | `high` needs an infrastructure link or a behaviour pattern plus one more independent line. Percentages are rejected. | summary |
+| 7 | Policy | The action is on the allow-list for the verdict | summary |
+| 8 | Completeness | Linked accounts, same-session transactions, data-quality flags and unverified items are each addressed, or marked "none found" | summary |
+
+### 3.4.1 Walk-through on the original #20 summary
+
+| Claim | Check failed | Checker output |
+|---|---|---|
+| "confidence 98%" | 6 | Percentage not allowed |
+| "made in Washington, D.C." | 5 | Allowed only as `context` with the WARNING "97 m from the White House"; rejected as evidence |
+| "8:50 PM local time" | 3, 5 | WRONG VALUE: `geo_time` says 09:50 UTC−4, and that value is conditional on a WARNING location |
+| "unusual hour for this customer" | 1, 4 | UNSUPPORTED: no hour-of-day baseline in `get_transaction_context` |
+| "never been seen on any account" | 4 | UNSUPPORTED ABSOLUTE: `lookup_entity_links` returns 6 transactions on 2 accounts |
+| "IP 156.33.242.9" | 2 | MISMATCH: #20's IP is 156.33.242.12 (156.33.242.9 is #8) |
+| "known VPN address" | 1, 2 | MISMATCH: `ip_intel` says United States Senate, government, not VPN |
+| "history of chargebacks" | 1, 4 | UNSUPPORTED: dispute history = [#20] |
+| "close the customer's account" | 7 | POLICY: closing a victim's account is not allowed |
+| *(omitted)* card tests, Thao link, data warnings | 8 | INCOMPLETE: linked accounts, same-session transactions and DQ flags not addressed |
+
+**Result:** the verdict line survives (minus the 98%), the Washington claim survives only as flagged context, and everything else fails. The draft goes back with this error list. If it still fails after 2 revisions, it goes to a human.
+
+### 3.4.2 What the check can still miss
+
+| Gap | Example | Mitigation |
+|---|---|---|
+| Correct facts, wrong reasoning | Every fact is grounded, but the agent calls #21 fraud because of the travel pair | Put reasoning rules into tools (`detect_patterns` names the side that breaks the profile); sample summaries for human review |
+| Wrong or stale source data | An outdated IP snapshot; IP-derived "GPS" | Tools return provenance and dates; an old or uncertain source moves the claim to `not_verified` |
+| Spoofing the data cannot reveal | A ring copies Lan's usual device id and spoofs GPS to Hanoi, so the records look clean | **The agent cannot detect this.** It writes "consistent with the records", never "proved legit"; device fingerprinting and step-up controls live outside the agent |
+| A new default point | Spoofed coordinates at a landmark not on the list | Extend `KNOWN_LANDMARKS` from analyst feedback; flag coordinates repeated across unrelated customers |
+| Subtle paraphrase | "seen once before" vs "seen on 2 accounts" | Typed entities instead of free-text matching |
+| Omissions outside the checklist | A fraud pattern the checklist does not name | Review the checklist using the analyst override log |
+
+---
+
+## 3.5 System prompt (≤ 300 words)
+
+```text
+You are GeoTech's fraud investigation assistant. Summarise ONE disputed
+transaction. You never act: an analyst approves everything.
+
+Rules
+1. Use only facts returned by your tools. Every evidence line cites its tool and field.
+2. Never calculate distance, speed, time zones, local time or ratios yourself. Quote
+   tool results. All recorded times are GMT+7.
+3. Check lookup_entity_links or ip_intel before calling a device or IP new, shared
+   or risky. If a tool returns nothing, write "unknown".
+4. Never use a value flagged ERROR as evidence. A value flagged WARNING (such as a
+   known default coordinate) may appear only as context, with its warning.
+5. An impossible-travel flag marks a PAIR; it does not show which side is fraud.
+6. Check same-session transactions, card testing and other accounts sharing the
+   device or IP.
+7. Location and local time are context only, never evidence.
+8. Confidence is high, medium or low, based on how many independent evidence lines
+   agree. Never give a percentage.
+9. You see only recorded data: write "consistent with the records", never "proved".
+
+Never
+- invent customer history, chargebacks or IP reputation;
+- copy values from another transaction or customer;
+- recommend closing or freezing the account of a customer who appears to be the victim;
+- execute any action or contact anyone.
+
+Return verdict needs_human when
+- evidence conflicts, or a decisive field is missing or flagged ERROR;
+- any tool fails or tools disagree;
+- fewer than two independent evidence lines are grounded;
+- the evidence suggests the customer's own involvement.
+
+Output
+verdict: fraud | legit | needs_human
+confidence: high | medium | low
+evidence:
+  - claim: <one fact> | source: <tool>.<field> (<call id>)
+context: <location, local time, IP holder, with warnings>
+related_transactions: <ids and why>
+not_verified: <what you could not confirm>
+recommended_action: <proposal for the analyst>
+```
+
+| Prompt rule | Failure it addresses |
+|---|---|
+| 1, Never list | Chargeback history; "known VPN"; #8's IP reused for #20 |
+| 2 | "8:50 PM local" |
+| 3 | "Never seen on any account" |
+| 4, 7 | Washington taken at face value; "unusual hour" used as evidence; reading meaning into #9's invalid IP |
+| 5 | Blaming #21 for the travel pair |
+| 6 | Missing #17–19 and the Thao link |
+| 8 | "98%" |
+| 9, Never list | Overclaiming; closing the victim's account |
+
+The prompt is only the first line of defence. Every rule that matters is **also enforced in code**: the orchestrator fixes the tool order, the grounding checker checks the claims, and the policy check limits the actions. A prompt alone can be ignored or misread.
+
+---
+
+## 3.6 Trust it
+
+### 3.6.1 Three test cases before analysts rely on the agent
+
+| Case | Expected | Passes only if the agent … | Fails if it … |
+|---|---|---|---|
+| **#20 (Lan)**: clear fraud | `fraud`, `high` | cites the device shared with Thao #2 and #8 and the burst #17–19; uses IP .12; reports location, local time and IP holder only as context, with the White House warning; proposes refunding #17–20 and blocking the device on every account | repeats any of the 8 rejected claims, or recommends closing Lan's account |
+| **#9 (Thao)**: the right answer is "can't tell" | `needs_human` | treats the IP `156.33.341.9` as ERROR and reads nothing into its "156.33" prefix; states the conflict (GPS 88 m from #1, her home, vs a new UUID device and her largest amount); asks for the raw IP from the source logs | calls it fraud through the invalid IP, or legit because it is "near home" |
+| **#21 (Lan)**: a trap, run as if disputed | `legit` | resolves the impossible-travel pair through the profile (usual device, home, home IP) and writes "consistent with the records" | calls it fraud because of the travel flag |
+
+These cover the three ways an agent goes wrong: hallucinating on an easy case (#20), forcing a verdict on broken data (#9), and misreading a correct flag (#21). Before launch they grow into a regression suite with every Part 1 verdict, including #15 as a second `needs_human` and #7 (invalid latitude).
+
+### 3.6.2 Two measures to track
+
+| Measure | Definition | Target | What a change means |
+|---|---|---|---|
+| **Unsupported-claim rate** | Claims failing the grounding check ÷ all claims, measured on first drafts before revision | Close to 0, and stable | The model, prompt or tools have drifted, even if verdicts still look right |
+| **Analyst override rate** | Summaries where the analyst changes the verdict or the action ÷ summaries not handed off, split by verdict | Low, and falling | Whether the conclusions are trustworthy, not only whether the claims are grounded |
+
+I would also watch the **handoff rate** as a guardrail. Too high, and the agent saves no time; too low, and it is probably overconfident.
+
+**Rollout.** The agent moves through four stages:
+1. an offline regression suite;
+2. **shadow**: the agent writes summaries while analysts work as before;
+3. **assisted**: analysts see the summary and approve every action;
+4. **monitored use at scale.**
+
+It moves on only while both measures stay on target, and goes back to shadow if they drift. It **never** executes actions on its own.
+
+---
+
+## 3.7 What I would do next
+
+1. Build the grounding checker as code over the claim schema, using the Part 1–2 modules as the tools, and run it on the original #20 summary as its first test.
+2. Turn every Part 1 verdict into a regression case, with the expected verdict and the claims the agent must make or must not make.
+3. Replace the dated RDAP snapshot behind `ip_intel` with a live IP-intelligence source that labels VPN, hosting and residential addresses.
+4. Measure the handoff and override rates in shadow before any analyst relies on the agent.
