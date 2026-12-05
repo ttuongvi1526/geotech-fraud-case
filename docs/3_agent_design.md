@@ -185,6 +185,8 @@ sequenceDiagram
 | Grounding fails after 2 revisions | – | The model is not converging on true statements |
 | Action outside policy | Closing the victim's account | That is what the policy is for |
 
+**What the human receives:** `handoff: {reason, facts_gathered (with citations), checks_passed, open_questions}`, so the analyst starts from the gathered facts rather than from scratch. **Conflict** (step 3) is rule-based, not a model judgment: at least one evidence line points to fraud and one to legit on the same transaction. #15 is an example: usual device and home GPS, but an IP shared with Thao's #4.
+
 ---
 
 ## 3.3 Tools
@@ -214,12 +216,7 @@ sequenceDiagram
 | `ip_intel` | `evidence/ip_registry.py` (dated RDAP snapshot); a live IP-intelligence feed in production | "ASN of 173.166.164.121" |
 | `detect_patterns` | `detection/card_testing.py`, `detection/rules.py`, `evidence/geo.py` | – |
 
-**Why the agent must never do distance or time maths itself:**
-1. **Models predict text; they do not calculate.** Time zones, daylight saving and spherical distance are exactly where they slip. "8:50 PM local" is this error: the model treated the GMT+7 timestamp as local time.
-2. **Reproducibility.** A tool gives the same answer on every run and is covered by unit tests. A model's arithmetic can change between runs and prompts.
-3. **Auditability.** The grounding check can verify a number that came from a tool call. A number the model computed has no source to check against.
-4. **The procedure matters as much as the arithmetic.** Even when the sums are right, a model can compare the wrong pair of transactions or use the wrong zone. A tool also fixes the procedure, for example "compare with the previous valid transaction" and "flag a default coordinate before converting time".
-5. **Separation of duties.** The model *explains* facts; tools *produce* them.
+**Why the agent must never do distance or time maths itself.** A model predicts text; it does not calculate. Time zones, daylight saving and spherical distance are exactly where it slips: "8:50 PM local" is a GMT+7 timestamp read as local time. A tool gives the same, unit-tested answer every time, and the grounding check can verify its number; a number the model computed has no source to check. A tool also fixes the *procedure*: which earlier transaction to compare with, and flagging a default coordinate before converting its time.
 
 ---
 
@@ -288,8 +285,8 @@ transaction. You never act: an analyst approves everything.
 
 Rules
 1. Use only facts returned by your tools. Every evidence line cites its tool and field.
-2. Never calculate distance, speed, time zones, local time or ratios. Quote tool
-   results. Recorded times are GMT+7.
+2. Never calculate distance, speed, local time or ratios; quote tools. Recorded
+   times are GMT+7.
 3. Check lookup_entity_links or ip_intel before calling a device or IP new, shared
    or risky. If a tool returns nothing, write "unknown".
 4. Never cite a value flagged ERROR. A WARNING value (e.g. a default coordinate) is
@@ -303,8 +300,8 @@ Rules
 9. Write "consistent with the records", never "proved".
 
 Never
-- invent customer history, chargebacks or IP reputation;
-- copy values from another transaction or customer;
+- invent history, chargebacks or IP reputation;
+- copy values from another transaction;
 - recommend closing or freezing a victim's account;
 - execute any action or contact anyone.
 
@@ -313,8 +310,7 @@ Verdicts
   contacts the customer; never an automatic refund or decline.
 - needs_human (confidence n/a, give the reason): evidence conflicts; a decisive
   field is missing or ERROR; a tool fails; fewer than two independent lines are
-  grounded; or the customer's own device or account appears in the fraud
-  infrastructure.
+  grounded; or the customer's own device or account is part of the fraud.
 
 Output
 verdict: fraud | legit | needs_human
@@ -363,6 +359,11 @@ These cover the three ways an agent goes wrong: hallucinating on an easy case (#
 | **Analyst override rate** | Summaries where the analyst changes the verdict or the action ÷ summaries not handed off, split by verdict | Low, and falling | Whether the conclusions are trustworthy, not only whether the claims are grounded |
 
 I would also watch the **handoff rate** as a guardrail. Too high, and the agent saves no time; too low, and it is probably overconfident.
+
+Both measures can look good while failing, so each needs a check of its own:
+- **Who checks the checker:** each week, an analyst audits a random sample of passed summaries. The share of wrong claims found there is the checker's miss rate.
+- **Automation bias:** summaries with planted errors are mixed into the queue. If analysts approve them, a low override rate means rubber-stamping, not trust.
+- **Beyond known answers:** the regression suite adds perturbed variants of the case (swap #20's IP, drop #21, add a new customer on device `A8:20…`), so it tests generalisation rather than memory of these 21 rows.
 
 **Rollout.** The agent moves through four stages:
 1. an offline regression suite;
