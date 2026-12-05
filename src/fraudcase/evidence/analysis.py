@@ -170,6 +170,14 @@ def build(data_dir: Path) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- console report
 
+def location_warning_sides(df: pd.DataFrame, r: pd.Series) -> list:
+    """Ids on either side of a speed pair whose location carries a WARNING (e.g. a known
+    default coordinate). Such a pair shows the locations are inconsistent, not that anyone
+    physically travelled, so it is not used as an impossible-travel evidence line."""
+    warned = df.loc[df["dq_warning_fields"].str.contains("location", na=False) & df["key_valid"], "transaction_id"]
+    return [x for x in (r["prev_ref_txn"], r["transaction_id"]) if pd.notna(x) and x in set(warned)]
+
+
 def _ids(rows: pd.DataFrame) -> str:
     return " | ".join(
         f"{c} " + ", ".join(f"#{tid(i)}" for i in g["transaction_id"]) for c, g in rows.groupby("customer", sort=False)
@@ -210,8 +218,11 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
     lines += ["", "[2] Impossible-travel pairs - flags the pair, not which side is fraud"]
     for _, r in df[df["speed_band"] == "IMPOSSIBLE"].iterrows():
         pair = f"#{tid(r.prev_ref_txn)} -> #{tid(r.transaction_id)}"
+        warned = location_warning_sides(df, r)
+        note = (f"  location WARNING on {', '.join(f'#{tid(x)}' for x in warned)}: a location inconsistency,"
+                " not proof of travel") if warned else ""
         lines.append(f"  {pair:<11} {r.customer:<5} {r.distance_km:>9,.0f} km in {r.hours_since_prev:>5.1f} h"
-                     f" = {r.speed_kmh:>6,.0f} km/h")
+                     f" = {r.speed_kmh:>6,.0f} km/h{note}")
 
     lines += ["", "[3] Device / IP links (valid values only; * = spans customers)"]
     for label, value, g in shared_links(df):

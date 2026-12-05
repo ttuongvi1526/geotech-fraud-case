@@ -8,7 +8,7 @@ Supporting tables for [`1_evidence_analysis.md`](1_evidence_analysis.md). Same n
 |---|---|---:|---|---|---|---|---|
 | 1 | Thao | 1,000,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
 | 2 | Thao | 2,000,000 | investigate | **fraud** | High | A: device `A8:20…` (Lan's disputed #20). B: new device. Domestic GPS, so a GPS rule would miss it. | – |
-| 3 | Thao | 3,000,000 | investigate | **fraud** | High | A: device `BC:3D…` reused in #10. C: 1,524 km/h from #2. B. | IP warning not used (Amazon CloudFront). GPS = White House (WARNING) |
+| 3 | Thao | 3,000,000 | investigate | **fraud** | High | A: device `BC:3D…` reused in #10. B: new device, and a location inconsistent with #2 (the 1,524 km/h pair rests on a White House point, so it is not line C). | IP warning not used (Amazon CloudFront). GPS = White House (WARNING) |
 | 4 | Thao | 3,000,000 | investigate | can't tell | Low | B only (new device, Ukraine). No cluster link. IP shared with Minh #15 (Comcast business, US). | – |
 | 5 | Thao | 3,000,000 | investigate | **fraud** | Medium | A through range only: 156.33.241.x with #2 and #10. 75 m from #3. B: new UUID device. | GPS = White House (WARNING) |
 | 6 | Thao | 3,200,000 | investigate | can't tell | Low | B only. IP 173.166.175.121 (Comcast business, US) not in cluster. | Ocean anomaly: no location evidence |

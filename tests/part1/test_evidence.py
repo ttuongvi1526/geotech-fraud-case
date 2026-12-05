@@ -57,6 +57,14 @@ def test_impossible_travel_rows(features):
     assert features.index[features["speed_band"] == "IMPOSSIBLE"].tolist() == [3, 9, 21]
 
 
+def test_every_impossible_pair_rests_on_a_warning_location(tmp_path):
+    text = report(build(REPO / "data"), tmp_path / "x.csv")
+    pairs = [line for line in text.splitlines() if "km/h" in line and " -> #" in line]
+    assert len(pairs) == 3
+    for pair, side in zip(pairs, ["#3", "#8", "#20"]):            # each pair has one White House side
+        assert f"location WARNING on {side}:" in pair and "not proof of travel" in pair
+
+
 def test_baseline_candidates(features):
     base = features.index[features["screening_status"] == "baseline_candidate"].tolist()
     assert base == [1, 11, 14, 16]

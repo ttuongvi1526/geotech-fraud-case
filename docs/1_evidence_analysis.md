@@ -43,13 +43,13 @@ Two system limitations:
 - #21, flagged only by the speed pair with #20;
 - #15, flagged only by the IP it shares with Thao.
 
-**Speed flags a pair, not the fraud.**
+**Speed flags a pair, not the fraud.** Every impossible pair also has one side at the White House point (#3, #8, #20, a WARNING location). None of them proves that anyone physically travelled. Each shows that the recorded locations are inconsistent with the profile, and the report marks this on each pair.
 
 | Pair | Speed | Reading |
 |---|---|---|
-| #2 → #3 (Thao) | 1,524 km/h | Both sides link to the attack cluster |
-| #8 → #9 (Thao) | 1,091 km/h | #8 is fraud on other grounds, so the pair says **nothing** about #9 |
-| #20 → #21 (Lan) | 1,169 km/h | **False positive:** #20 is fraud, #21 is Lan at home |
+| #2 → #3 (Thao) | 1,524 km/h | #3 is a White House point: a location inconsistency, not travel. Both sides link to the attack cluster anyway |
+| #8 → #9 (Thao) | 1,091 km/h | #8 is a White House point and fraud on other grounds, so the pair says **nothing** about #9 |
+| #20 → #21 (Lan) | 1,169 km/h | **False positive for #21:** #20 is a White House point and fraud on other grounds; #21 is Lan at home |
 
 A plausible speed does not clear a row either. #2 is in Hai Phong, only 15 km/h from #1.
 
@@ -87,7 +87,7 @@ They are not used to decide any verdict. The location field's source is unknown 
 **Independent lines of evidence.** Device and IP range count as one line, because they are likely one toolkit.
 - **A. Infrastructure link** to the cluster.
 - **B. Profile deviation:** new device, far from home, unusual amount.
-- **C. Impossible-travel pair.**
+- **C. Impossible-travel pair**, counted only when both locations are valid and unflagged. A pair with a WARNING location (here, all three) is a location inconsistency: at most a weak part of line B.
 - **D. Behavioural pattern:** card testing, alternating between accounts.
 - **E. Customer report:** a specific dispute is strong; a general complaint is weak.
 
