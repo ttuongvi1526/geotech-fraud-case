@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.evidence.data_quality import check_row
+from fraudcase.evidence.data_quality import table_issues
 
 REPO = Path(__file__).resolve().parents[3]
 SQL_DIR = Path(__file__).resolve().parent / "sql"
@@ -24,7 +24,8 @@ def connect(data_dir: Path = REPO / "data") -> sqlite3.Connection:
     pd.read_csv(data_dir / "customers.csv", dtype=str).to_sql("customers", con, index=False)
 
     # dq_errors(transaction_id, field): ERROR values the queries must not link on.
-    errors = [(r.transaction_id, i.field) for _, r in tx.iterrows() for i in check_row(r) if i.severity == "ERROR"]
+    errors = [(tid, i.field) for tid, issues in zip(tx["transaction_id"], table_issues(tx))
+              for i in issues if i.severity == "ERROR"]
     pd.DataFrame(errors, columns=["transaction_id", "field"]).to_sql("dq_errors", con, index=False)
     return con
 

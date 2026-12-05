@@ -119,7 +119,9 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 
 ## 1.6 Assumptions
 
-- Home city: within 50 km of the city centre.
+- Home city: within 50 km of the city centre. Centres are listed only for Ho Chi Minh City and Hanoi (`HOME_COORDS`). A customer from another city is screened as "distance unknown" rather than guessed.
+- A row with an invalid time is an ERROR like an invalid location: it gets no speed or local time and is never the reference for the next row.
+- A `transaction_id` that appears more than once is an ERROR on every copy.
 - "Previous transaction" for distance and speed means the customer's previous transaction **with a valid location**. A row whose location is an ERROR (#7) gets no distance or speed, and the next row (#8) is compared with the last valid one (#6), so an invalid value never enters the distance maths.
 - Speed bands: ≤150 km/h plausible on the ground, ≤1,000 km/h plausible by air, above that impossible. These apply to the straight-line lower bound.
 - Amount flag: ≥3× the customer's median. The median is itself distorted by fraud rows.

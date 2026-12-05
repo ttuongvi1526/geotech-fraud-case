@@ -44,18 +44,22 @@ def speed_band(speed_kmh: float | None) -> str:
 
 
 def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
-    """Compare each row with the customer's previous row that has a valid location.
+    """Compare each row with the customer's previous row that has a valid location and time.
 
     Needs: transaction_id, customer, time, latitude, longitude, location_valid.
     Adds: prev_ref_txn, hours_since_prev, distance_km, speed_kmh, speed_band.
+    A row with an invalid time or location gets no speed and is never a reference.
     """
     out = tx.sort_values(["customer", "time", "transaction_id"]).copy()
     cols = {c: [] for c in ["prev_ref_txn", "hours_since_prev", "distance_km", "speed_kmh", "speed_band"]}
 
-    last = {}  # customer -> last row with a valid location
+    last = {}  # customer -> last row with a valid location and time
     for _, r in out.iterrows():
         ref = last.get(r["customer"])
-        if not r["location_valid"]:
+        usable = bool(r["location_valid"]) and pd.notna(r["time"])
+        if pd.isna(r["time"]):
+            vals = (None, None, None, None, "n/a (invalid time)")
+        elif not r["location_valid"]:
             vals = (None, None, None, None, "n/a (invalid location)")
         elif ref is None:
             vals = (None, None, None, None, "n/a (first txn)")
@@ -66,7 +70,7 @@ def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
             vals = (ref["transaction_id"], round(hours, 2), round(dist, 1), round(spd, 1), speed_band(spd))
         for c, v in zip(cols, vals):
             cols[c].append(v)
-        if r["location_valid"]:
+        if usable:
             last[r["customer"]] = r
 
     for c, v in cols.items():

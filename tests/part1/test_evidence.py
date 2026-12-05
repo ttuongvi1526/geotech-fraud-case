@@ -1,9 +1,10 @@
 import math
+import shutil
 
 import pandas as pd
 import pytest
 
-from fraudcase.evidence.analysis import REPO, build
+from fraudcase.evidence.analysis import REPO, build, report
 from fraudcase.evidence.geo import add_travel_features, haversine_km, implied_speed_kmh, speed_band
 from fraudcase.evidence.sql_links import run_query
 
@@ -110,3 +111,42 @@ def test_unmatched_and_invalid_locations(features):
 
 def test_context_columns_do_not_affect_screening(features):
     assert not any("UTC" in s or "solar" in s for s in features["screening_reasons"])
+
+
+# ---------------------------------------------------------------- new rows (interview scenario)
+
+def _copy_with(tmp_path, tx_rows=(), customer_rows=()):
+    """Copy data/ and append rows, the way README describes adding a new transaction."""
+    d = tmp_path / "data"
+    shutil.copytree(REPO / "data", d)
+    for name, rows in [("transactions.csv", tx_rows), ("customers.csv", customer_rows)]:
+        with open(d / name, "a", encoding="utf-8") as f:
+            for row in rows:
+                f.write("\n" + row)
+    return d
+
+
+def test_invalid_time_is_an_error_not_a_crash(tmp_path):
+    d = _copy_with(tmp_path, [
+        "22,Lan,2020-13-45 25:00,100000,Grab,51.5074,-0.1278,81.2.69.142,D8:BB:2C:71:0E:5A",
+        "23,Lan,2020-09-21 10:00,100000,Grab,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A",
+    ])
+    df = build(d).set_index("transaction_id")
+    report(df.reset_index(), tmp_path / "x.csv")           # must not raise
+    assert df.loc[22, "dq_error_fields"] == "time_gmt7"
+    assert df.loc[22, "speed_band"] == "n/a (invalid time)" and pd.isna(df.loc[22, "local_time_est"])
+    assert df.loc[23, "prev_ref_txn"] == 21                 # the bad-time row is never a reference
+
+
+def test_home_city_outside_reference_list_says_so(tmp_path):
+    d = _copy_with(tmp_path,
+                   ["22,Hoa,2020-09-21 10:00,100000,Grab,16.0544,108.2022,1.2.3.4,11:22:33:44:55:66"],
+                   ["Hoa,Da Nang,11:22:33:44:55:66,new customer"])
+    reasons = build(d).set_index("transaction_id").loc[22, "screening_reasons"]
+    assert "not in HOME_COORDS" in reasons and "nan" not in reasons
+
+
+def test_bad_amount_does_not_break_report_formatting(tmp_path):
+    d = _copy_with(tmp_path, ["22,Lan,2020-09-21 10:00,abc,Grab,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A"])
+    text = report(build(d), tmp_path / "x.csv")
+    assert "1,000,000 Tiki" in text and "1,000,000.0" not in text

@@ -43,6 +43,10 @@ def _home_distance(row) -> float | None:
     return round(haversine_km(*home, row["latitude"], row["longitude"]), 1)
 
 
+def _home_known(home) -> bool:
+    return isinstance(home, str) and home in HOME_COORDS
+
+
 def _customers_by(df: pd.DataFrame, key: str, valid: str) -> pd.Series:
     """Comma list of customers sharing `key`; NA where the key is an ERROR value."""
     ok = df[valid]
@@ -73,6 +77,9 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
             rows.append((None, None, None, "n/a (invalid location)"))
             continue
         place, _, km = estimate_place(lat, lon)
+        if pd.isna(t):
+            rows.append((place or "no reference place", km, None, "n/a (invalid time)"))
+            continue
         local, basis = estimate_local_time(t, lat, lon)
         rows.append((place or "no reference place", km, local, basis))
     cols = ["place_estimate", "place_match_km", "local_time_est", "local_time_basis"]
@@ -96,6 +103,8 @@ def screening_reasons(r: pd.Series) -> list[str]:
         reasons.append("new device" + (" (UUID)" if r["device_format"] == "uuid" else ""))
     if not r["location_valid"]:
         reasons.append("location unknown")
+    elif not _home_known(r["home"]):
+        reasons.append(f"home city '{r['home']}' not in HOME_COORDS, distance unknown")
     elif not r["in_home_city"]:
         reasons.append(f"{r['home_distance_km']:,.0f} km from home")
     if r["speed_band"] == "IMPOSSIBLE":
@@ -184,11 +193,11 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
 
     lines += ["", f"[4] {INVESTIGATE}"]
     for _, r in df[df["screening_status"] == INVESTIGATE].iterrows():
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.amount_vnd:>10,} {r.vendor:<17} {r.screening_reasons}")
+        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.amount_vnd:>10,.0f} {r.vendor:<17} {r.screening_reasons}")
 
     lines += ["", f"[5] {BASELINE} - usual device, home city, no flags (triage, not a verdict)"]
     for _, r in df[df["screening_status"] == BASELINE].iterrows():
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.amount_vnd:>10,} {r.vendor}")
+        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.amount_vnd:>10,.0f} {r.vendor}")
 
     lines += ["", "[6] Place and local time outside the home city - context only, not evidence"]
     for _, r in df[df["in_home_city"] != True].iterrows():  # noqa: E712 (NaN-safe)

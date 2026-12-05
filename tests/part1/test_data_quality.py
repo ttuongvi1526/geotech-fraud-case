@@ -1,8 +1,11 @@
+import shutil
+
 import pandas as pd
 import pytest
 
 from fraudcase.evidence.analysis import REPO, build
 from fraudcase.evidence.data_quality import (
+    add_quality_flags,
     check_ip,
     check_location,
     device_id_format,
@@ -91,3 +94,23 @@ def test_raw_data_is_not_modified():
     assert len(raw) == 21
     assert raw.loc[raw.transaction_id == "7", "latitude"].item() == "-92.253425"
     assert raw.loc[raw.transaction_id == "9", "ip_address"].item() == "156.33.341.9"
+
+
+def test_duplicate_transaction_id_is_an_error_on_every_copy():
+    tx = pd.DataFrame({
+        "transaction_id": [1, 2, 2, 3], "customer": ["X"] * 4, "time_gmt7": ["2020-09-01 10:00"] * 4,
+        "amount_vnd": [1000] * 4, "latitude": [10.0] * 4, "longitude": [106.0] * 4,
+        "ip_address": ["1.2.3.4"] * 4, "device_id": ["AA:BB:CC:DD:EE:01"] * 4,
+    })
+    out = add_quality_flags(tx)
+    assert out["dq_error_fields"].tolist() == ["", "transaction_id", "transaction_id", ""]
+
+
+def test_sql_dq_errors_include_duplicate_ids(tmp_path):
+    from fraudcase.evidence.sql_links import connect
+    d = tmp_path / "data"
+    shutil.copytree(REPO / "data", d)
+    with open(d / "transactions.csv", "a", encoding="utf-8") as f:
+        f.write("\n21,Lan,2020-09-21 10:00,100000,Grab,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A")
+    rows = connect(d).execute("SELECT transaction_id FROM dq_errors WHERE field = 'transaction_id'").fetchall()
+    assert rows == [("21",), ("21",)]

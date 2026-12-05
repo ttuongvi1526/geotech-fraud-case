@@ -108,8 +108,8 @@ python -m pytest
 
 | File | Covers |
 |---|---|
-| `part1/test_data_quality.py` | validation rules; ERROR values never produce distance, speed or links |
-| `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries |
+| `part1/test_data_quality.py` | validation rules, duplicate ids; ERROR values never produce distance, speed or links |
+| `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries, new rows with a bad time, an unlisted home city or a bad amount |
 | `part2/test_rule_metrics.py` | metrics, overlap bounds, input validation |
 | `part2/test_rules.py` | Rule B replay, tier routing, tier-4 go-live criteria |
 | `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data, empty input |
@@ -128,5 +128,6 @@ python -m fraudcase.detection --data data_new
 
 Things to know:
 - `transactions.csv` has no trailing newline, so start the new row on its own line.
-- Invalid values are reported as data errors and excluded, rather than crashing the run.
+- Invalid values (including a bad time or amount, a malformed device id and a duplicated `transaction_id`) are reported as data errors and excluded, rather than crashing the run.
+- A new customer whose home city is not in `evidence.analysis.HOME_COORDS` is screened with the reason "home city … not in HOME_COORDS". Add the city's coordinates there to get a distance from home.
 - A place not in `geo.REFERENCE_PLACES` gets solar time instead of a time-zone conversion.

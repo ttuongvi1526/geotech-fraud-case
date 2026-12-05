@@ -103,11 +103,28 @@ def check_row(row: pd.Series, known_customers: set[str] | None = None) -> list[I
     return issues
 
 
+def duplicate_id_mask(tx: pd.DataFrame) -> pd.Series:
+    """True for every row whose transaction_id appears more than once (all copies)."""
+    return tx["transaction_id"].astype(str).str.strip().duplicated(keep=False)
+
+
+DUPLICATE_ID = Issue("ERROR", "transaction_id", "duplicated transaction_id")
+
+
+def table_issues(tx: pd.DataFrame, known_customers: set[str] | None = None) -> pd.Series:
+    """Row checks plus checks that need the whole table (duplicate ids). One list per row."""
+    issues = tx.apply(lambda r: check_row(r, known_customers), axis=1)
+    if tx.empty:
+        return issues
+    dup = duplicate_id_mask(tx)
+    return pd.Series([[DUPLICATE_ID] + i if d else i for i, d in zip(issues, dup)], index=tx.index)
+
+
 def add_quality_flags(tx: pd.DataFrame, customers: pd.DataFrame | None = None) -> pd.DataFrame:
     """Add dq_* text columns and per-field usability booleans."""
     known = set(customers["customer"]) if customers is not None else None
     out = tx.copy()
-    issues = out.apply(lambda r: check_row(r, known), axis=1)
+    issues = table_issues(out, known)
 
     def _join(xs, sev, attr):
         return "; ".join(str(i) if attr is None else getattr(i, attr) for i in xs if i.severity == sev)
