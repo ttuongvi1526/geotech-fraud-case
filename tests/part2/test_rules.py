@@ -36,3 +36,10 @@ def test_tier4_is_shadow_until_live():
                                               (14, 0.15, 400, False), (14, 0.25, 900, False)])
 def test_tier4_go_live_criteria(days, prec, vol, ok):
     assert tier4_ready(days, prec, vol) is ok
+
+
+def test_card_test_stages_get_their_own_action():
+    burst = route_alert(None, False, "test_burst", True, True, 0.1)
+    cashout = route_alert(None, False, "cashout", True, False, 50.0)
+    assert burst.tier == cashout.tier == 3
+    assert "hold" in burst.action and cashout.action.startswith("block")

@@ -38,7 +38,7 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 |---|---|---|---|
 | 1 | A ∩ B | Manual review, top of the queue | Yes, within B's 250 |
 | 2 | Rest of B | Manual review | Yes (≤ 250/day) |
-| 3 | Card-testing burst or cash-out (§2.2) | Manual review. Real-time hold at the early warning. | Yes, the ~50 spare slots |
+| 3 | Card-testing burst or cash-out (§2.2) | Burst: manual review, real-time hold at the early warning. Cash-out: block and review. | Yes, the ~50 spare slots |
 | 4 | A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× median), not in B | **Shadow first.** Targeted step-up (OTP or 3DS) only after go-live. Never a freeze. | No, automated |
 | 5 | A alone | Shadow log only | No |
 
@@ -103,7 +103,7 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 | Burst | ≥ 3 small charges within 10 min, same customer, same non-usual device | One small charge is normal, three in minutes on an unfamiliar device is not. |
 | Burst end | Closes when the next small charge comes more than 10 min after the last one | Separate bursts get separate ids (CT1, CT2, …). |
 | Cash-out | ≥ 1,000,000 VND by the same customer, after the early warning, within 30 min of the last test | Testing then spending completes the pattern. |
-| Bad data | Invalid or missing time, amount ≤ 0 or missing, missing device: skipped, never counted. Unknown device familiarity counts as unfamiliar. | Consistent with Part 1: an ERROR value is not evidence. |
+| Bad data | Invalid or missing time, amount ≤ 0 or missing, a device id that is missing or not a MAC/UUID, or a duplicated `transaction_id`: skipped, never counted. Unknown device familiarity counts as unfamiliar. | Consistent with Part 1: an ERROR value is not evidence. |
 
 ### 2.2.2 Two stages, two actions
 

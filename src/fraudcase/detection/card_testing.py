@@ -10,11 +10,14 @@ Two stages, each with its own action:
 
 A burst closes when the next small charge is more than BURST_WINDOW after the previous
 member, so separate bursts get separate ids. Rows with a missing/invalid time, amount
-or device are skipped, never counted. An unknown device familiarity counts as unfamiliar.
+or device id, or a duplicated transaction_id, are skipped, never counted. An unknown
+device familiarity counts as unfamiliar.
 """
 from __future__ import annotations
 
 import pandas as pd
+
+from fraudcase.evidence.data_quality import device_id_format, duplicate_id_mask
 
 SMALL_MAX_VND = 50_000
 MIN_SMALL = 3
@@ -27,13 +30,16 @@ STAGE_CASHOUT = "cashout"
 
 
 def _clean(tx: pd.DataFrame) -> pd.DataFrame:
+    """Keep only rows usable as evidence: valid time, positive amount, a device id that is a
+    MAC or UUID (an ERROR device id is not evidence), and a transaction_id that is unique."""
     df = tx.assign(
         time=pd.to_datetime(tx["time"], errors="coerce"),
         amount_vnd=pd.to_numeric(tx["amount_vnd"], errors="coerce"),
         device_id=tx["device_id"].astype("string").str.strip(),
         unfamiliar=~tx["is_usual_device"].astype("boolean").fillna(False),
     )
-    ok = df["time"].notna() & df["amount_vnd"].gt(0) & df["device_id"].notna() & df["device_id"].ne("")
+    device_ok = df["device_id"].apply(lambda d: device_id_format(d if isinstance(d, str) else None) != "unknown")
+    ok = df["time"].notna() & df["amount_vnd"].gt(0) & device_ok & ~duplicate_id_mask(df)
     return df[ok].sort_values(["customer", "time", "transaction_id"])
 
 

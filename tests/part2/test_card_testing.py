@@ -6,7 +6,7 @@ from fraudcase.evidence.analysis import REPO, build
 
 def _tx(rows, usual=False):
     df = pd.DataFrame(rows, columns=["transaction_id", "time", "amount_vnd"])
-    df["customer"], df["device_id"], df["is_usual_device"] = "X", "D1", usual
+    df["customer"], df["device_id"], df["is_usual_device"] = "X", "AA:BB:CC:DD:EE:01", usual
     df["time"] = pd.to_datetime(df["time"], errors="coerce")
     return df
 
@@ -74,3 +74,15 @@ def test_missing_or_invalid_values_are_skipped_not_counted():
 def test_empty_input():
     out = card_testing_alerts(_tx([]))
     assert out.empty and "card_test_stage" in out.columns
+
+
+def test_error_device_id_is_not_evidence():
+    burst = [(1, "2020-01-01 10:00", 10_000), (2, "2020-01-01 10:02", 10_000), (3, "2020-01-01 10:04", 10_000)]
+    df = _tx(burst)
+    df["device_id"] = "junk"                      # neither MAC nor UUID: a data-quality ERROR
+    assert set(_stages(df).values()) == {""}
+
+
+def test_duplicated_transaction_ids_are_skipped():
+    df = _tx([(1, "2020-01-01 10:00", 10_000), (2, "2020-01-01 10:02", 10_000), (2, "2020-01-01 10:04", 10_000)])
+    assert find_bursts(df) == []

@@ -3,7 +3,8 @@
 Tiers (highest priority first):
   1  A and B                       -> manual review, top of queue
   2  B                             -> manual review
-  3  card-testing burst / cash-out -> manual review; real-time hold at early warning
+  3  card-testing burst            -> manual review; real-time hold at early warning
+     card-testing cash-out         -> block and review
   4  A + new device + (first purchase at vendor or amount >= 2x median), not B
                                    -> shadow until it passes TIER4 go-live criteria,
                                       then targeted step-up (never a freeze)
@@ -50,6 +51,8 @@ def route_alert(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_dev
         return Route(1, "manual review (priority)")
     if rule_b:
         return Route(2, "manual review")
+    if card_test_stage == "cashout":
+        return Route(3, "block and review (card-test cash-out)")
     if card_test_stage:
         return Route(3, "manual review; hold further charges")
     if a and new_device and (first_at_vendor or amount_vs_median >= TIER4_AMOUNT_VS_MEDIAN):

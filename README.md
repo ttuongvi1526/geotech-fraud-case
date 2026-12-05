@@ -112,7 +112,7 @@ python -m pytest
 | `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries, new rows with a bad time, an unlisted home city or a bad amount |
 | `part2/test_rule_metrics.py` | metrics, overlap bounds, input validation |
 | `part2/test_rules.py` | Rule B replay, tier routing, tier-4 go-live criteria |
-| `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data, empty input |
+| `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data (including ERROR device ids and duplicate ids), empty input |
 
 ## Running on new transactions
 
