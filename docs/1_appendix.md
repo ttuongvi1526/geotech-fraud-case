@@ -22,10 +22,10 @@ Supporting tables for [`1_evidence_analysis.md`](1_evidence_analysis.md). Same n
 | 14 | Minh | 600,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
 | 15 | Minh | 260,000 | investigate | can't tell | Low | Conflict: usual device, home, small amount vs IP shared with #4 (Comcast business, US) that is not his VPN IP (MyRepublic SG) | – |
 | 16 | Lan | 85,000 | baseline | legit | High | Usual device, home, Vietnamese IP | – |
-| 17 | Lan | 10,000 | investigate | **fraud** | High | D: card test. A: device `A8:20…`, 156.33.242.x. Not disputed. || GPS = White House (WARNING) |
-| 18 | Lan | 10,000 | investigate | **fraud** | High | D: card test 2 min later. A. Not disputed. || GPS = White House (WARNING) |
-| 19 | Lan | 20,000 | investigate | **fraud** | High | D: card test, amount doubled. A. Not disputed. || GPS = White House (WARNING) |
-| 20 | Lan | 4,800,000 | investigate | **fraud** | High | E: disputed. D: cash-out after the tests. A. || GPS = White House (WARNING) |
+| 17 | Lan | 10,000 | investigate | **fraud** | High | D: card test. A: device `A8:20…`, 156.33.242.x. Not disputed. | GPS = White House (WARNING) |
+| 18 | Lan | 10,000 | investigate | **fraud** | High | D: card test 2 min later. A. Not disputed. | GPS = White House (WARNING) |
+| 19 | Lan | 20,000 | investigate | **fraud** | High | D: card test, amount doubled. A. Not disputed. | GPS = White House (WARNING) |
+| 20 | Lan | 4,800,000 | investigate | **fraud** | High | E: disputed. D: cash-out after the tests. A. | GPS = White House (WARNING) |
 | 21 | Lan | 55,000 | investigate | legit | High | Usual device, home, home IP. Only flag is the pair with #20 (false positive). | – |
 
 ## Appendix 1B – Place and local-time estimates (context, not evidence)
