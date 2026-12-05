@@ -48,7 +48,8 @@ def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
 
     Needs: transaction_id, customer, time, latitude, longitude, location_valid.
     Adds: prev_ref_txn, hours_since_prev, distance_km, speed_kmh, speed_band.
-    A row with an invalid time or location gets no speed and is never a reference.
+    A row with an invalid time or location, or an invalid key (key_valid False, e.g. a
+    duplicated id), gets no speed and is never a reference.
     """
     out = tx.sort_values(["customer", "time", "transaction_id"]).copy()
     cols = {c: [] for c in ["prev_ref_txn", "hours_since_prev", "distance_km", "speed_kmh", "speed_band"]}
@@ -56,8 +57,11 @@ def add_travel_features(tx: pd.DataFrame) -> pd.DataFrame:
     last = {}  # customer -> last row with a valid location and time
     for _, r in out.iterrows():
         ref = last.get(r["customer"])
-        usable = bool(r["location_valid"]) and pd.notna(r["time"])
-        if pd.isna(r["time"]):
+        key_ok = bool(r.get("key_valid", True))
+        usable = bool(r["location_valid"]) and pd.notna(r["time"]) and key_ok
+        if not key_ok:
+            vals = (None, None, None, None, "n/a (invalid row key)")
+        elif pd.isna(r["time"]):
             vals = (None, None, None, None, "n/a (invalid time)")
         elif not r["location_valid"]:
             vals = (None, None, None, None, "n/a (invalid location)")

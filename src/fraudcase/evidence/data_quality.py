@@ -2,6 +2,8 @@
 
 ERROR   - the value cannot be true (e.g. latitude -92). It is excluded from all
           evidence, distance/speed maths and cross-customer linking.
+          An ERROR on the row's key (transaction_id or customer) makes the whole row
+          unusable for linking and for distance/speed (key_valid = False).
 WARNING - the value is possible but unusual. It is kept but not relied on.
 """
 from __future__ import annotations
@@ -17,6 +19,8 @@ MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", re.IGNORECASE)
 UUID_RE = re.compile(
     r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$", re.IGNORECASE
 )
+
+KEY_FIELDS = ("transaction_id", "customer")
 
 
 @dataclass(frozen=True)
@@ -87,8 +91,14 @@ def check_location(lat, lon) -> list[Issue]:
     return issues
 
 
+def _is_valid_id(x) -> bool:
+    return _is_number(x) and float(x) > 0 and float(x).is_integer()
+
+
 def check_row(row: pd.Series, known_customers: set[str] | None = None) -> list[Issue]:
     issues: list[Issue] = []
+    if not _is_valid_id(row.get("transaction_id")):
+        issues.append(Issue("ERROR", "transaction_id", f"{row.get('transaction_id')!r} is missing or not a positive integer"))
     issues += check_location(row.get("latitude"), row.get("longitude"))
     issues += check_ip(row.get("ip_address"))
 
@@ -108,8 +118,10 @@ def check_row(row: pd.Series, known_customers: set[str] | None = None) -> list[I
 
 
 def duplicate_id_mask(tx: pd.DataFrame) -> pd.Series:
-    """True for every row whose transaction_id appears more than once (all copies)."""
-    return tx["transaction_id"].astype(str).str.strip().duplicated(keep=False)
+    """True for every row whose transaction_id appears more than once (all copies).
+    Missing ids are not counted as duplicates; check_row flags them separately."""
+    ids = pd.to_numeric(tx["transaction_id"], errors="coerce")
+    return ids.notna() & ids.duplicated(keep=False)
 
 
 DUPLICATE_ID = Issue("ERROR", "transaction_id", "duplicated transaction_id")
@@ -136,6 +148,9 @@ def add_quality_flags(tx: pd.DataFrame, customers: pd.DataFrame | None = None) -
     out["dq_errors"] = issues.apply(_join, args=("ERROR", None))
     out["dq_warnings"] = issues.apply(_join, args=("WARNING", None))
     out["dq_error_fields"] = issues.apply(_join, args=("ERROR", "field"))
+    # A row whose key is an ERROR (missing/duplicated id, unknown customer) never links and
+    # never enters the distance/speed maths, even if its other values are valid.
+    out["key_valid"] = issues.apply(lambda xs: not any(i.severity == "ERROR" and i.field in KEY_FIELDS for i in xs))
     out["location_valid"] = out.apply(
         lambda r: is_valid_latitude(r["latitude"]) and is_valid_longitude(r["longitude"]), axis=1
     )

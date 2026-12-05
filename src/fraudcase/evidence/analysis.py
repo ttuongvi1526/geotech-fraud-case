@@ -27,8 +27,12 @@ INVESTIGATE = "needs_investigation"
 
 
 def load(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    tx = pd.read_csv(data_dir / "transactions.csv", dtype={"ip_address": str, "device_id": str})
+    tx = pd.read_csv(data_dir / "transactions.csv",
+                     dtype={"ip_address": str, "device_id": str, "transaction_id": str})
     customers = pd.read_csv(data_dir / "customers.csv")
+    # Ids as nullable integers: a blank or non-integer id becomes <NA> and is flagged by data_quality.
+    ids = pd.to_numeric(tx["transaction_id"], errors="coerce")
+    tx["transaction_id"] = ids.where(ids.notna() & (ids % 1 == 0)).astype("Int64")
     tx["device_id"] = tx["device_id"].str.strip().str.upper()
     tx["ip_address"] = tx["ip_address"].str.strip()
     customers["usual_device"] = customers["usual_device"].str.strip().str.upper()
@@ -47,9 +51,15 @@ def _home_known(home) -> bool:
     return isinstance(home, str) and home in HOME_COORDS
 
 
+def tid(x) -> str:
+    """Transaction id for display; '?' when the id itself is missing."""
+    return "?" if pd.isna(x) else str(int(x))
+
+
 def _customers_by(df: pd.DataFrame, key: str, valid: str) -> pd.Series:
-    """Comma list of customers sharing `key`; NA where the key is an ERROR value."""
-    ok = df[valid]
+    """Comma list of customers sharing `key`; NA where the key is an ERROR value or the
+    row's own key (transaction_id, customer) is an ERROR."""
+    ok = df[valid] & df["key_valid"]
     owners = df[ok].groupby(key)["customer"].agg(lambda s: ",".join(sorted(set(s))))
     return df[key].map(owners).where(ok)
 
@@ -61,7 +71,7 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
     out["in_home_city"] = out["home_distance_km"].le(HOME_RADIUS_KM)
 
     # Links are built only from valid values; an ERROR value never links anything.
-    out["ip_prefix24"] = out["ip_address"].str.rsplit(".", n=1).str[0].where(out["ip_valid"])
+    out["ip_prefix24"] = out["ip_address"].str.rsplit(".", n=1).str[0].where(out["ip_valid"] & out["key_valid"])
     out["device_customers"] = _customers_by(out, "device_id", "device_valid")
     out["ip_customers"] = _customers_by(out, "ip_address", "ip_valid")
     out["ip24_customers"] = _customers_by(out, "ip_prefix24", "ip_valid")
@@ -147,7 +157,7 @@ def build(data_dir: Path) -> pd.DataFrame:
 
 def _ids(rows: pd.DataFrame) -> str:
     return " | ".join(
-        f"{c} " + ", ".join(f"#{i}" for i in g["transaction_id"]) for c, g in rows.groupby("customer", sort=False)
+        f"{c} " + ", ".join(f"#{tid(i)}" for i in g["transaction_id"]) for c, g in rows.groupby("customer", sort=False)
     )
 
 
@@ -157,7 +167,7 @@ def shared_links(df: pd.DataFrame) -> list[tuple[str, str, pd.DataFrame]]:
     links, seen = [], set()
     for key, valid, label in [("device_id", "device_valid", "device"), ("ip_address", "ip_valid", "IP"),
                               ("ip_prefix24", "ip_valid", "IP /24")]:
-        for value, g in df[df[valid]].groupby(key):
+        for value, g in df[df[valid] & df["key_valid"]].groupby(key):
             ids = tuple(g["transaction_id"])
             cross = g["customer"].nunique() > 1
             reused_new = len(g) > 1 and not g["is_usual_device"].all()
@@ -178,13 +188,13 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
         "[1] Data errors - value excluded from all evidence and linking",
     ]
     for _, r in df[df["dq_errors"] != ""].iterrows():
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.dq_errors.replace('ERROR ', '')}")
+        lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.dq_errors.replace('ERROR ', '')}")
     for _, r in df[df["dq_warnings"] != ""].iterrows():
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} (warning, kept) {r.dq_warnings.replace('WARNING ', '')}")
+        lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} (warning, kept) {r.dq_warnings.replace('WARNING ', '')}")
 
     lines += ["", "[2] Impossible-travel pairs - flags the pair, not which side is fraud"]
     for _, r in df[df["speed_band"] == "IMPOSSIBLE"].iterrows():
-        pair = f"#{r.prev_ref_txn} -> #{r.transaction_id}"
+        pair = f"#{tid(r.prev_ref_txn)} -> #{tid(r.transaction_id)}"
         lines.append(f"  {pair:<11} {r.customer:<5} {r.distance_km:>9,.0f} km in {r.hours_since_prev:>5.1f} h"
                      f" = {r.speed_kmh:>6,.0f} km/h")
 
@@ -195,17 +205,17 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
 
     lines += ["", f"[4] {INVESTIGATE}"]
     for _, r in df[df["screening_status"] == INVESTIGATE].iterrows():
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.amount_vnd:>10,.0f} {r.vendor:<17} {r.screening_reasons}")
+        lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.amount_vnd:>10,.0f} {r.vendor:<17} {r.screening_reasons}")
 
     lines += ["", f"[5] {BASELINE} - usual device, home city, no flags (triage, not a verdict)"]
     for _, r in df[df["screening_status"] == BASELINE].iterrows():
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.amount_vnd:>10,.0f} {r.vendor}")
+        lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.amount_vnd:>10,.0f} {r.vendor}")
 
     lines += ["", "[6] Place and local time outside the home city - context only, not evidence"]
     for _, r in df[df["in_home_city"] != True].iterrows():  # noqa: E712 (NaN-safe)
         place = r.place_estimate if isinstance(r.place_estimate, str) else "location invalid"
         local = r.local_time_est if isinstance(r.local_time_est, str) else "-"
-        lines.append(f"  #{r.transaction_id:<3} {r.customer:<5} {r.time_gmt7} GMT+7 -> {local:<27} {place}")
+        lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.time_gmt7} GMT+7 -> {local:<27} {place}")
     return "\n".join(lines)
 
 

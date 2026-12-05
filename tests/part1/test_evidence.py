@@ -152,3 +152,43 @@ def test_bad_amount_does_not_break_report_formatting(tmp_path):
     d = _copy_with(tmp_path, ["22,Lan,2020-09-21 10:00,abc,Grab,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A"])
     text = report(build(d), tmp_path / "x.csv")
     assert "1,000,000 Tiki" in text and "1,000,000.0" not in text
+
+
+# ---------------------------------------------------------------- bad keys never link (review I-3, I-4, I-5)
+
+MINH_DEVICE_ROW = "{tid},{cust},2020-09-21 10:00,100000,Grab,38.8973,-77.0375,14.162.5.77,3C:22:FB:10:4A:91"
+
+
+def test_duplicate_id_creates_no_link_and_no_self_speed(tmp_path):
+    d = _copy_with(tmp_path, [MINH_DEVICE_ROW.format(tid=21, cust="Lan")])
+    df = build(d)
+    dup = df[df["transaction_id"] == 21]
+    assert len(dup) == 2 and not dup["key_valid"].any()
+    assert dup["speed_band"].eq("n/a (invalid row key)").all()
+    minh_dev = df[df["device_id"] == "3C:22:FB:10:4A:91"]
+    assert set(minh_dev["device_customers"].dropna()) == {"Minh"}          # no Minh-Lan link
+    assert run_query_on(d, "shared_devices")["device_id"].tolist() == ["A8:20:66:58:8D:41"]   # SQL agrees
+
+
+def test_blank_id_does_not_empty_the_sql_result(tmp_path):
+    d = _copy_with(tmp_path, [",Lan,2020-09-21 10:00,100000,Grab,21.0285,105.8542,14.162.5.77,junk"])
+    df = build(d)
+    assert df["transaction_id"].isna().sum() == 1
+    assert "transaction_id" in df.loc[df["transaction_id"].isna(), "dq_error_fields"].item()
+    res = run_query_on(d, "shared_devices")
+    assert res["device_id"].tolist() == ["A8:20:66:58:8D:41"]
+    report(df, tmp_path / "x.csv")                                      # prints '#?' rather than crashing
+
+
+def test_unknown_customer_creates_no_link(tmp_path):
+    d = _copy_with(tmp_path, [MINH_DEVICE_ROW.format(tid=22, cust="Ghost")])
+    df = build(d).set_index("transaction_id")
+    assert "customer" in df.loc[22, "dq_error_fields"] and not df.loc[22, "key_valid"]
+    assert df.loc[11, "device_customers"] == "Minh"
+    assert run_query_on(d, "shared_devices")["device_id"].tolist() == ["A8:20:66:58:8D:41"]
+
+
+def run_query_on(data_dir, name):
+    from fraudcase.evidence.sql_links import connect
+    with closing(connect(data_dir)) as con:
+        return run_query(name, con)

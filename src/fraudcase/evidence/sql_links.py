@@ -20,13 +20,17 @@ def connect(data_dir: Path = REPO / "data") -> sqlite3.Connection:
     con = sqlite3.connect(":memory:")
     # Load as text so malformed values (e.g. an invalid IP) reach SQL unchanged.
     tx = pd.read_csv(data_dir / "transactions.csv", dtype=str)
+    customers = pd.read_csv(data_dir / "customers.csv", dtype=str)
+    tx.insert(0, "row_no", range(1, len(tx) + 1))      # row identity that survives a blank id
     tx.to_sql("transactions", con, index=False)
-    pd.read_csv(data_dir / "customers.csv", dtype=str).to_sql("customers", con, index=False)
+    customers.to_sql("customers", con, index=False)
 
-    # dq_errors(transaction_id, field): ERROR values the queries must not link on.
-    errors = [(tid, i.field) for tid, issues in zip(tx["transaction_id"], table_issues(tx))
+    # dq_errors(row_no, transaction_id, field): ERROR values the queries must not link on.
+    known = set(customers["customer"].str.strip())
+    errors = [(row_no, tid, i.field)
+              for row_no, tid, issues in zip(tx["row_no"], tx["transaction_id"], table_issues(tx, known))
               for i in issues if i.severity == "ERROR"]
-    pd.DataFrame(errors, columns=["transaction_id", "field"]).to_sql("dq_errors", con, index=False)
+    pd.DataFrame(errors, columns=["row_no", "transaction_id", "field"]).to_sql("dq_errors", con, index=False)
     return con
 
 
