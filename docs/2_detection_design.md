@@ -32,7 +32,7 @@ So A adds almost nothing as a manual queue.
 - The registry country is a coarse proxy: a CDN or VPN exit is registered in one country and used from another. The counts above illustrate the rule's behaviour; they are not a measured precision.
 
 *Rule B* uses the average of each customer's prior transactions:
-- it fires **only on Lan's #20** (153× her prior average). That average includes the card tests #17–19, which pull it *down*. Against her only clean earlier purchase (#16) the ratio is 56.5×, so B fires either way. This is the mirror image of Thao's case: fraud inside the baseline can make B fire more easily as well as less (`rules.rule_b_replay`, `amount_vs_clean_prior_avg`);
+- it fires **only on Lan's #20** (153.6× her prior average). That average includes the card tests #17–19, which pull it *down*. Against her only clean earlier purchase (#16) the ratio is 56.5×, so B fires either way. This is the mirror image of Thao's case: fraud inside the baseline can make B fire more easily as well as less (`rules.rule_b_replay`, `amount_vs_clean_prior_avg`);
 - it misses all of Thao's transactions. Each fraud lifts her average, so no charge exceeds 3× it (ratios 0.8–2.0×);
 - it misses the card tests #17–19, which are small.
 

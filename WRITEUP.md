@@ -28,6 +28,8 @@ Every impossible-speed pair has a White House point on one side, so the pairs sh
 
 **Was the bank right to freeze Minh's card?** Not in the way it did. Checking him was reasonable, but freezing a known traveller's card without a call or an OTP was too blunt, and meanwhile Thao's account kept being charged until Sep 25.
 
+**Code behind these answers.** `data_quality.py` flags invalid values, `geo.py` computes the distance and implied speed from each customer's previous valid transaction, and the SQL query `shared_devices.sql` is what surfaces device `A8:20…` on both Thao and Lan.
+
 ## Part 2 – Detection design
 
 The base rate is 0.4%, and analysts can review 300 transactions a day.
@@ -45,7 +47,7 @@ The decision could change with the true overlap between A and B, the money value
 
 **Labels from customer reports mislead.** Lan disputed only 1 of her 5 fraud charges, so "200 a day" is a floor. Customers notice large charges more, which flatters B, and Minh's silence does not prove he is legit.
 
-**New signal: card testing.** Three or more charges of up to 50k within 10 minutes, on a device that is not the customer's usual one, raise an **early warning**. A charge of at least 1M within the next 30 minutes is the **cash-out**. On the case data, the warning fires at #19, **14 minutes before** the 4.8M charge #20. Neither A nor B can see this pattern: B ignores small amounts, and A judges one transaction at a time. The signal could flag an honest customer topping up games on a new phone, so it triggers a step-up rather than a block. A ring could adapt by spreading its tests over hours or across cards. A 24-hour window per device and a cross-account version of the signal counter that.
+**New signal: card testing** (a Python function in `card_testing.py`). Three or more charges of up to 50k within 10 minutes, on a device that is not the customer's usual one, raise an **early warning**. A charge of at least 1M within the next 30 minutes is the **cash-out**. On the case data, the warning fires at #19, **14 minutes before** the 4.8M charge #20. Neither A nor B can see this pattern: B ignores small amounts, and A judges one transaction at a time. The signal could flag an honest customer topping up games on a new phone, so it triggers a step-up rather than a block. A ring could adapt by spreading its tests over hours or across cards. A 24-hour window per device and a cross-account version of the signal counter that.
 
 ## Part 3 – The AI investigation agent
 
