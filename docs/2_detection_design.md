@@ -23,14 +23,22 @@ Base rate: 200 / 50,000 = 0.4%. Reviewing 300 transactions at random would find 
 
 So A adds almost nothing as a manual queue.
 
-**Replay on the case data.** Rule A cannot be replayed, because IP country needs a geolocation lookup. Rule B can, using the average of each customer's prior transactions:
+**Replay on the case data.** Both rules can be replayed.
+
+*Rule A* uses the IP's registry country (RDAP snapshot, `ip_registry.py`) against the country of the GPS point (`geo.estimate_country`):
+- it fires on **#2, #4, #10, #13, #15**. Two of these are fraud (#2, #10), one is Minh's legit trip (#13) and two are `can't tell` (#4, #15);
+- it is **silent on #3, #5, #8 and all of Lan's fraud #17–20**, because both the IP (US Senate, CloudFront) and the GPS (the White House) say US. A ring that keeps its proxy and its GPS in one country beats A;
+- it cannot be evaluated on #6 (ocean), #7 (ERROR latitude) and #9 (ERROR IP).
+- The registry country is a coarse proxy: a CDN or VPN exit is registered in one country and used from another. The counts above illustrate the rule's behaviour; they are not a measured precision.
+
+*Rule B* uses the average of each customer's prior transactions:
 - it fires **only on Lan's #20** (153× her prior average);
 - it misses all of Thao's transactions. Each fraud lifts her average, so no charge exceeds 3× it (ratios 0.8–2.0×);
 - it misses the card tests #17–19, which are small.
 
-### 2.1.2 Decision: both rules, in different roles
+### 2.1.2 Decision: both rules, in different roles (B in the review queue, A in shadow)
 
-**Answer: deploy both, but not in the same way.** B goes to manual review: it fits within capacity at 36% precision. A stays out of the review queue: at 10% precision it would need 5× the review capacity, and its A-only flags are only 4.3–8.5% fraud. A runs in shadow and reaches customers later only as a narrow, conditional step-up (tier 4), once shadow data proves it.
+**Answer: deploy both, but not in the same way. In one line: B goes live in the review queue now; A runs in shadow and goes live only as a conditional step-up.** B goes to manual review: it fits within capacity at 36% precision. A stays out of the review queue: at 10% precision it would need 5× the review capacity, and its A-only flags are only 4.3–8.5% fraud. A runs in shadow and reaches customers later only as a narrow, conditional step-up (tier 4), once shadow data proves it.
 
 The tiers below show how this works. Neither a single shared queue nor mass card freezes. Each population gets the action its precision justifies (`rules.route_alert`):
 
@@ -39,7 +47,7 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 | 1 | A ∩ B | Manual review, top of the queue | Yes, within B's 250 |
 | 2 | Rest of B | Manual review | Yes (≤ 250/day) |
 | 3 | Card-testing burst or cash-out (§2.2) | Burst: manual review, real-time hold at the early warning. Cash-out: block and review. | Yes, the ~50 spare slots |
-| 4 | A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× median), not in B | **Shadow first.** Targeted step-up (OTP or 3DS) only after go-live. Never a freeze. | No, automated |
+| 4 | A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× the median of the customer's *earlier* transactions), not in B | **Shadow first.** Targeted step-up (OTP or 3DS) only after go-live. Never a freeze. | No, automated |
 | 5 | A alone | Shadow log only | No |
 
 **Tier 4 is deliberately strict.** It requires a new device, which removes travellers on their own phone such as Minh, plus a second anomaly. It starts in shadow, logging what it *would* challenge, and goes live only when all three conditions hold (`rules.tier4_ready`):
@@ -52,9 +60,13 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 - A reaches a customer only when a second signal agrees, and only after it has been proven in shadow.
 - Shadow data on tiers 4–5 measures the real A ∩ B overlap, so the tiers can be retuned with evidence.
 
-**Routing on the case data** (Rule A unknown, so tiers 1, 4 and 5 cannot fire):
-- #17–19 go to tier 3;
-- #20 goes to tier 2 and is also a card-test cash-out.
+**Routing on the case data** (Rule A from the replay; tier 4 still in shadow):
+- #2, #4, #10 → tier 4 (*would* step-up: A + new device + first purchase at vendor). Two are fraud, #4 is `can't tell`;
+- #13, #15 → tier 5, shadow log only. Minh's real trip (#13) is spared because it is on his usual device;
+- #17–19 → tier 3;
+- #20 → tier 2, and it is also a card-test cash-out;
+- no transaction reaches tier 1, because A and B never fire together here.
+- The tier-4 amount test uses only the median of *earlier* transactions, so routing never looks ahead.
 
 ### 2.1.3 Weaknesses and fixes
 
@@ -65,7 +77,9 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 | No VPN or travel context | A's false positives are mostly travellers. GPS may be IP-derived (Part 1: #6, repeated coordinates). | Collect travel notices and corporate VPN exit IPs. Classify IPs by type. Check how the location field is produced. |
 | Daily volume varies | 250 is an average. A fraud wave can push B past 300. | Rank B by amount × risk. Send overflow to step-up. Keep on-call reviewers. Alert when the queue exceeds 90%. |
 | B is an AND of fixed thresholds | Easy to evade by staying under 3× or buying from usual vendors. | Move toward an additive risk score. Review thresholds regularly. |
-| A is easy to evade | A ring that matches GPS to its proxy (the Washington session) never trips A. | Rely on links across transactions: velocity, shared device. |
+| A is easy to evade | A ring that matches GPS to its proxy (the Washington session) never trips A. The replay confirms it: A is silent on #3, #5, #8, #17–20. | Rely on links across transactions: velocity, shared device. |
+| IP country hides the IP type | The ring's IPs belong to the US Senate (government) and Amazon CloudFront (CDN), which no consumer uses for shopping. | Enrich IPs with holder type (datacenter, government, hosting) and treat a non-residential IP as a risk feature in its own right. |
+| GPS can be a default or spoofed value | All Washington rows are 2–104 m from the White House, a classic default coordinate. | Keep a list of known default coordinates (landmarks, (0,0), country centroids) and flag them as data warnings (`data_quality.KNOWN_LANDMARKS`). |
 | Labels are biased | All measured metrics inherit report bias (§2.1.5). | Investigate a random sample of unflagged transactions each week. |
 
 ### 2.1.4 Missing information that could change the decision
@@ -127,7 +141,7 @@ No other row fires. A hold at #19 would have stopped the 4.8M charge. The signal
 **What is new.** B does catch the cash-out #20 (153.6× Lan's prior average). The signal's own contribution is the burst #17–19 and the **early warning at #19**, which come 14 minutes before the loss. Both rules miss those.
 
 - B requires an amount above 3× the average, so test charges can never trigger it (#17–19 are 0.1–0.6×).
-- A cannot be replayed here, because it needs an IP-country lookup. GPS puts the session in Washington, and the IPs (156.33.242.x) are probably in the US as well, so A probably stays silent. **This is an assumption, not a measurement.** Even if A did fire, it judges each transaction alone, so it could not see "three small charges, then a large one".
+- A stays silent in the replay: the IPs (156.33.242.x) are registered to the US Senate and the GPS is the White House, so both sides say US. Both values are probably spoofed, which is exactly why a country-match rule misses it. Even if A did fire, it judges each transaction alone, so it could not see "three small charges, then a large one".
 - Customers rarely report tiny charges, so card testing is nearly **invisible in report-based labels**. That is the blind spot described in §2.1.5.
 
 ### 2.2.5 False positives on honest customers
@@ -154,7 +168,7 @@ Thao's account was drained in 2–5M charges with no test burst, and the signal 
 - B, for a large cash-out against a clean baseline;
 - **shared device across accounts** (Thao #2 and #8 share `A8:20…` with Lan);
 - **impossible-travel pairs**, judged by which side breaks the profile;
-- **device churn** (Thao: 8 non-usual devices in 3 weeks);
+- **device churn** (Thao: 7 distinct non-usual devices on 9 charges in 3 weeks);
 - tier-4 step-up for a new device combined with an anomaly.
 
 ### 2.2.8 Implementation limits
@@ -169,3 +183,4 @@ Thao's account was drained in 2–5M charges with no test burst, and the signal 
 - Rule figures are stable daily averages, and their fraud counts are report-based.
 - For the Rule B replay, "average" means the mean of the customer's prior transactions in this dataset (no pre-September history), and "new device" means not the usual device.
 - Step-up (OTP or 3DS) is available and cheap for tier-4 transactions.
+- For the Rule A replay, "IP country" is the registry country of the IP block (RDAP snapshot of 2026-12-05), and "GPS country" is the country of the nearest reference place. A production geolocation service would be more precise, especially for CDN and VPN exits.
