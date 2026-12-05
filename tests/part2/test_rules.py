@@ -43,3 +43,9 @@ def test_card_test_stages_get_their_own_action():
     cashout = route_alert(None, False, "cashout", True, False, 50.0)
     assert burst.tier == cashout.tier == 3
     assert "hold" in burst.action and cashout.action.startswith("block")
+
+
+def test_routing_median_uses_only_earlier_transactions():
+    b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
+    assert pd.isna(b.loc[1, "prior_median_vnd"])                        # first transaction: no history
+    assert b.loc[3, "prior_median_vnd"] == 1_500_000                    # median of #1 and #2 only

@@ -19,11 +19,13 @@ def detection_table(df: pd.DataFrame) -> pd.DataFrame:
     """Evidence features + Rule B replay + card-testing columns + tier (Rule A unknown).
 
     Joined on the row index, not on transaction_id, so a duplicated or missing id cannot
-    multiply or drop rows."""
-    b = rule_b_replay(df)[["prior_avg_vnd", "first_at_vendor", "amount_vs_prior_avg", "rule_b"]]
+    multiply or drop rows. Routing uses only the past (median of earlier transactions)."""
+    b = rule_b_replay(df)[["prior_avg_vnd", "first_at_vendor", "amount_vs_prior_avg",
+                           "prior_median_vnd", "amount_vs_prior_median", "rule_b"]]
     out = card_testing_alerts(df).join(b)
     routes = [
-        route_alert(None, r.rule_b, r.card_test_stage, not r.is_usual_device, r.first_at_vendor, r.amount_vs_median)
+        route_alert(None, r.rule_b, r.card_test_stage, not r.is_usual_device, r.first_at_vendor,
+                    r.amount_vs_prior_median)
         for r in out.itertuples()
     ]
     out["tier"] = pd.array([x.tier for x in routes], dtype="Int64")

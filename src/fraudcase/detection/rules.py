@@ -5,7 +5,8 @@ Tiers (highest priority first):
   2  B                             -> manual review
   3  card-testing burst            -> manual review; real-time hold at early warning
      card-testing cash-out         -> block and review
-  4  A + new device + (first purchase at vendor or amount >= 2x median), not B
+  4  A + new device + (first purchase at vendor or amount >= 2x the median of the
+     customer's earlier transactions), not B
                                    -> shadow until it passes TIER4 go-live criteria,
                                       then targeted step-up (never a freeze)
   5  A alone                       -> shadow log only
@@ -32,6 +33,9 @@ def rule_b_replay(tx: pd.DataFrame, multiplier: float = RULE_B_MULTIPLIER) -> pd
     out["prior_avg_vnd"] = out.groupby("customer")["amount_vnd"].transform(lambda s: s.shift().expanding().mean())
     out["first_at_vendor"] = ~out.duplicated(["customer", "vendor"])
     out["amount_vs_prior_avg"] = (out["amount_vnd"] / out["prior_avg_vnd"]).round(2)
+    # Real-time routing may only use the past: median of the customer's earlier transactions.
+    out["prior_median_vnd"] = out.groupby("customer")["amount_vnd"].transform(lambda s: s.shift().expanding().median())
+    out["amount_vs_prior_median"] = (out["amount_vnd"] / out["prior_median_vnd"]).round(2)
     new_device = ~out["is_usual_device"].astype("boolean").fillna(False)
     out["rule_b"] = (new_device & out["first_at_vendor"] & out["amount_vs_prior_avg"].gt(multiplier)).astype(bool)
     return out.sort_values("transaction_id")
