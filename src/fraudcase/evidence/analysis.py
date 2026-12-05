@@ -109,8 +109,8 @@ def screening_reasons(r: pd.Series) -> list[str]:
     reasons = []
     if r["dq_error_fields"]:
         reasons.append(f"data error ({r['dq_error_fields']}) excluded")
-    if r["dq_warnings"]:
-        reasons.append("data warning (ip_address)" if "ip_address" in r["dq_warnings"] else "data warning")
+    if r["dq_warning_fields"]:
+        reasons.append(f"data warning ({r['dq_warning_fields']})")
     if not r["is_usual_device"]:
         reasons.append("new device" + (" (UUID)" if r["device_format"] == "uuid" else ""))
     if not r["location_valid"]:

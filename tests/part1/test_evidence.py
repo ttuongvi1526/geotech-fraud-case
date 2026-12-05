@@ -198,3 +198,11 @@ def run_query_on(data_dir, name):
     from fraudcase.evidence.sql_links import connect
     with closing(connect(data_dir)) as con:
         return run_query(name, con)
+
+
+# ---------------------------------------------------------------- location and IP context (review I-6, I-7)
+
+def test_white_house_coordinates_are_a_warning_not_an_error(features):
+    flagged = features.index[features["dq_warning_fields"].str.contains("location")].tolist()
+    assert flagged == [3, 5, 8, 17, 18, 19, 20]
+    assert features.loc[flagged, "dq_error_fields"].eq("").all()

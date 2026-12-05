@@ -15,10 +15,17 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from fraudcase.evidence.geo import haversine_km
+
 MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", re.IGNORECASE)
 UUID_RE = re.compile(
     r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$", re.IGNORECASE
 )
+
+# Points that real devices rarely report by chance; a match suggests a default or spoofed
+# coordinate. Checked within LANDMARK_RADIUS_M. Extend when new defaults are found.
+KNOWN_LANDMARKS = [("the White House, Washington DC", 38.8977, -77.0365)]
+LANDMARK_RADIUS_M = 150
 
 KEY_FIELDS = ("transaction_id", "customer")
 
@@ -86,8 +93,15 @@ def check_location(lat, lon) -> list[Issue]:
         issues.append(Issue("ERROR", "longitude", f"{lon!r} is missing or not a number"))
     elif not is_valid_longitude(lon):
         issues.append(Issue("ERROR", "longitude", f"{lon} outside [-180, 180]"))
-    if not issues and float(lat) == 0.0 and float(lon) == 0.0:
+    if issues:
+        return issues
+    if float(lat) == 0.0 and float(lon) == 0.0:
         issues.append(Issue("WARNING", "location", "(0, 0) usually means a missing GPS fix"))
+    for name, l_lat, l_lon in KNOWN_LANDMARKS:
+        metres = haversine_km(float(lat), float(lon), l_lat, l_lon) * 1000
+        if metres <= LANDMARK_RADIUS_M:
+            issues.append(Issue("WARNING", "location",
+                                f"{metres:.0f} m from {name}: possible default or spoofed coordinate"))
     return issues
 
 
@@ -148,6 +162,7 @@ def add_quality_flags(tx: pd.DataFrame, customers: pd.DataFrame | None = None) -
     out["dq_errors"] = issues.apply(_join, args=("ERROR", None))
     out["dq_warnings"] = issues.apply(_join, args=("WARNING", None))
     out["dq_error_fields"] = issues.apply(_join, args=("ERROR", "field"))
+    out["dq_warning_fields"] = issues.apply(lambda xs: "; ".join(dict.fromkeys(i.field for i in xs if i.severity == "WARNING")))
     # A row whose key is an ERROR (missing/duplicated id, unknown customer) never links and
     # never enters the distance/speed maths, even if its other values are valid.
     out["key_valid"] = issues.apply(lambda xs: not any(i.severity == "ERROR" and i.field in KEY_FIELDS for i in xs))
