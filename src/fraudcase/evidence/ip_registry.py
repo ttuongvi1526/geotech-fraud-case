@@ -6,6 +6,11 @@ here so the code runs offline and gives the same answer every time.
 registry_country is the country of the organisation that holds the block. It is a coarse
 proxy for where a user is: a CDN (CloudFront) or a VPN exit can sit anywhere. ARIN records
 carry no country field; the holders below are US organisations, so they are marked US.
+
+The snapshot shows who holds each block TODAY, not in September 2020 when the transactions
+happened. Large, long-held blocks (the Senate /16) rarely change hands; small sub-blocks
+(the Comcast business /28 and /29) and cloud ranges can. Read the holders as current, not
+as proof of who held the IP at transaction time.
 """
 from __future__ import annotations
 

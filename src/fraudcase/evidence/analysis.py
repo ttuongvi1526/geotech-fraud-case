@@ -243,7 +243,8 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
         local = r.local_time_est if isinstance(r.local_time_est, str) else "-"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.time_gmt7} GMT+7 -> {local:<27} {place}")
 
-    lines += ["", f"[7] IP holders (registry snapshot {SNAPSHOT_DATE}) - context only, not evidence"]
+    lines += ["", f"[7] IP holders (registry snapshot {SNAPSHOT_DATE}: current holders, may differ from"
+                  " the transaction dates) - context only, not evidence"]
     for ip, g in df[df["ip_valid"]].groupby("ip_address", sort=False):
         r = g.iloc[0]
         holder = (f"{r.ip_holder} ({r.ip_kind}, {r.ip_registry_country})"

@@ -20,7 +20,7 @@ Numbers come from `python -m fraudcase.evidence` (full table: `output/evidence_f
 | #3, #5, #8, #17–20 | ≈ 38.8977, −77.0365 | WARNING | 2–104 m from **the White House**. A real device rarely reports that point by chance, so it is probably a default or spoofed coordinate. Kept, not relied on. |
 | #6 | −30.42, −131.57 | Location anomaly | Valid range but open South Pacific. The range check cannot detect this. Check how the field is produced before calling it an error or spoofing. |
 
-**Who holds the IPs** (RDAP registry snapshot, 2026-12-05, `evidence/ip_registry.py`; context, not evidence):
+**Who holds the IPs** (RDAP registry snapshot, 2026-12-05, `evidence/ip_registry.py`; context, not evidence). These are **today's** holders, six years after the transactions. The Senate /16 is a long-held block and very likely the same in 2020; the small Comcast business sub-blocks and the cloud range may not be.
 
 | IP | Rows | Holder | Reading |
 |---|---|---|---|
@@ -153,6 +153,6 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 - Amount flag: ≥3× the customer's median. The median is itself distorted by fraud rows.
 - IP range: /24, because a /16 is too broad.
 - Device IDs are trimmed and upper-cased.
-- IP holders come from an RDAP registry snapshot (2026-12-05) stored in the code. The registry country is where the block is registered, a coarse proxy for location: a CDN or VPN exit is used far from where it is registered. No commercial IP geolocation is used.
+- IP holders come from an RDAP registry snapshot (2026-12-05) stored in the code. They are current holders, not necessarily the holders in September 2020; a historical WHOIS source would be needed to confirm them. The registry country is where the block is registered, a coarse proxy for location: a CDN or VPN exit is used far from where it is registered. No commercial IP geolocation is used.
 - Labels are inferred. Only #20 is disputed.
 - The location field is read as reported. If it turns out to be IP-geocoded, location-based context (including #9's "near home") weakens.

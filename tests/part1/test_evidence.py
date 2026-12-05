@@ -223,5 +223,11 @@ def test_ip_holders_from_registry_snapshot(features):
     assert pd.isna(features.loc[9, "ip_holder"])                        # ERROR IP: no lookup
 
 
+def test_ip_holder_section_states_the_snapshot_is_not_the_transaction_date(tmp_path):
+    text = report(build(REPO / "data"), tmp_path / "x.csv")
+    header = next(line for line in text.splitlines() if line.startswith("[7]"))
+    assert "current holders, may differ from the transaction dates" in header
+
+
 def test_ip_holder_does_not_affect_screening(features):
     assert not any("Senate" in s or "datacenter" in s for s in features["screening_reasons"])
