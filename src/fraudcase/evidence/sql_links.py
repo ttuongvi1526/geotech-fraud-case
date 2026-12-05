@@ -1,6 +1,6 @@
-"""Load the raw CSVs into in-memory SQLite and run the queries in src/sql/.
+"""Load the raw CSVs into in-memory SQLite and run the queries in evidence/sql/.
 
-    python -m fraudcase.sql_links [--data DIR] [query_name ...]
+    python -m fraudcase.evidence.sql_links [--data DIR] [query_name ...]
 """
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.data_quality import check_row
+from fraudcase.evidence.data_quality import check_row
 
-REPO = Path(__file__).resolve().parents[2]
-SQL_DIR = REPO / "src" / "sql"
+REPO = Path(__file__).resolve().parents[3]
+SQL_DIR = Path(__file__).resolve().parent / "sql"
 
 
 def connect(data_dir: Path = REPO / "data") -> sqlite3.Connection:

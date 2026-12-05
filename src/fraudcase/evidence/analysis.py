@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.data_quality import add_quality_flags
-from fraudcase.geo import add_travel_features, estimate_local_time, estimate_place, haversine_km
+from fraudcase.evidence.data_quality import add_quality_flags
+from fraudcase.evidence.geo import add_travel_features, estimate_local_time, estimate_place, haversine_km
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 
 # City-centre coordinates and radius used to decide "in home city" (assumption).
 HOME_COORDS = {"Ho Chi Minh City": (10.7769, 106.7009), "Hanoi": (21.0285, 105.8542)}

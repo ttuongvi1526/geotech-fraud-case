@@ -1,6 +1,6 @@
 import pytest
 
-from fraudcase.rule_metrics import (
+from fraudcase.detection.rule_metrics import (
     RULE_A,
     RULE_B,
     Rule,

@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
 
-from fraudcase.evidence import REPO, build
-from fraudcase.rules import route_alert, rule_b_replay, tier4_ready
+from fraudcase.evidence.analysis import REPO, build
+from fraudcase.detection.rules import route_alert, rule_b_replay, tier4_ready
 
 
 def test_rule_b_replay_flags_only_lan_cashout():

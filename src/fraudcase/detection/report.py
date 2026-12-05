@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.card_testing import STAGE_CASHOUT, card_testing_alerts, find_bursts
-from fraudcase.evidence import REPO, build
-from fraudcase.rule_metrics import summary_lines
-from fraudcase.rules import route_alert, rule_b_replay
+from fraudcase.detection.card_testing import STAGE_CASHOUT, card_testing_alerts, find_bursts
+from fraudcase.evidence.analysis import REPO, build
+from fraudcase.detection.rule_metrics import summary_lines
+from fraudcase.detection.rules import route_alert, rule_b_replay
 
 
 def detection_table(df: pd.DataFrame) -> pd.DataFrame:

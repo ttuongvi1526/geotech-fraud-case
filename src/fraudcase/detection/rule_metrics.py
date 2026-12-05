@@ -1,7 +1,7 @@
 """Aggregate metrics for Rule A and Rule B against daily volume and review capacity.
 
 Inputs are the daily averages from the brief. "Confirmed fraud" is report-based, so
-every recall here is recall on *reported* fraud (see docs/detection_design.md).
+every recall here is recall on *reported* fraud (see docs/2_detection_design.md).
 """
 from __future__ import annotations
 

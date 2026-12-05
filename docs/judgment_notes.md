@@ -1,6 +1,6 @@
 # Judgment notes
 
-This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, and how I used and filtered AI output in J10–J11. `docs/evidence_analysis.md`, `docs/detection_design.md` and the code in `src/fraudcase/` follow these positions.
+This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, and how I used and filtered AI output in J10–J11. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
 
 ## Part 1 – Judgment calls
 
@@ -72,7 +72,7 @@ What remains is "new device, abroad", which is a profile deviation, not proof. C
 
 ### J7. Location and local time are context, not evidence
 
-Coordinates are matched to a small hand-built list of reference places (within 100 km), and GMT+7 is converted to that place's legal time zone (Appendix 1B of `evidence_analysis.md`). This corrects misleading readings: the Washington session happened on a Saturday morning around 09:30 local time, not at 20:30. It also shows that Minh's Changi-evening to Tokyo-morning sequence fits an overnight flight.
+Coordinates are matched to a small hand-built list of reference places (within 100 km), and GMT+7 is converted to that place's legal time zone (Appendix 1B in `1_appendix.md`). This corrects misleading readings: the Washington session happened on a Saturday morning around 09:30 local time, not at 20:30. It also shows that Minh's Changi-evening to Tokyo-morning sequence fits an overnight flight.
 
 I keep it as context only, for three reasons:
 - the source of the location field is unknown (#6 shows it can be implausible);
@@ -91,7 +91,7 @@ The code enforces this: the place and time columns never feed into `screening_re
 | Rule A's action | No shared queue and no mass step-up. Tier 4 = A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× median), shadow until it passes go-live criteria | A ring that copies the victim's usual device passes tier 4. I dropped the "A + usual device + first vendor" branch to protect travellers like Minh |
 | Go-live criteria | ≥ 14 shadow days, ≥ 20% precision on an investigated sample, ≤ 500/day | These thresholds are my judgment, not derived from the brief. They need review once real shadow data exists |
 | Spare review capacity | ~50 slots go to the new signal, not to A-only flags | The card-testing signal's real volume and precision are unknown until shadow data exists |
-| New signal | **Card testing** (burst of small charges on an unfamiliar device, then cash-out), chosen from three candidates | It is silent on Thao-style drains with no tests, so other layers must cover them (`detection_design.md` §2.2.7) |
+| New signal | **Card testing** (burst of small charges on an unfamiliar device, then cash-out), chosen from three candidates | It is silent on Thao-style drains with no tests, so other layers must cover them (`2_detection_design.md` §2.2.7) |
 | Two stages | Separate **early warning** (hold further charges) from **cash-out** (block and review) | Prevention needs real-time scoring. Run as a batch job, it only labels the loss |
 | Rule B replay | "Average" = mean of the customer's prior transactions in this dataset | The mechanism (fraud raising the average) is robust. The exact ratios for Thao depend on her unknown pre-September history |
 

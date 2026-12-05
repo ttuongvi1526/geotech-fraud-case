@@ -1,7 +1,7 @@
 import pandas as pd
 
-from fraudcase.card_testing import card_testing_alerts, find_bursts
-from fraudcase.evidence import REPO, build
+from fraudcase.detection.card_testing import card_testing_alerts, find_bursts
+from fraudcase.evidence.analysis import REPO, build
 
 
 def _tx(rows, usual=False):
