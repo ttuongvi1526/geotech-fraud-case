@@ -60,10 +60,14 @@ def report(df: pd.DataFrame) -> str:
 
 
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description="Detection report: rules, card testing, routing")
+    ap = argparse.ArgumentParser(prog="python -m fraudcase.detection", description="Detection report: rules, card testing, routing")
     ap.add_argument("--data", type=Path, default=REPO / "data")
     args = ap.parse_args(argv)
-    print(report(build(args.data)))
+    try:
+        df = build(args.data)
+    except ValueError as e:
+        ap.error(str(e))
+    print(report(df))
 
 
 if __name__ == "__main__":

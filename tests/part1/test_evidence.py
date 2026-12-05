@@ -1,5 +1,6 @@
 import math
 import shutil
+from contextlib import closing
 
 import pandas as pd
 import pytest
@@ -87,7 +88,8 @@ def test_shared_ip_query_ignores_invalid_ip():
 
 def test_sql_dq_errors_table_matches_python_checks():
     from fraudcase.evidence.sql_links import connect
-    rows = connect().execute("SELECT transaction_id, field FROM dq_errors ORDER BY 1").fetchall()
+    with closing(connect()) as con:
+        rows = con.execute("SELECT transaction_id, field FROM dq_errors ORDER BY 1").fetchall()
     assert rows == [("7", "latitude"), ("9", "ip_address")]
 
 

@@ -131,6 +131,8 @@ def add_screening(df: pd.DataFrame) -> pd.DataFrame:
 
 def build(data_dir: Path) -> pd.DataFrame:
     tx, customers = load(data_dir)
+    if tx.empty:
+        raise ValueError(f"{data_dir / 'transactions.csv'} has no transaction rows")
     tx = add_quality_flags(tx, customers)
     # Validate raw values first, then coerce so one bad cell can't break the maths.
     for col in ["latitude", "longitude", "amount_vnd"]:
@@ -208,12 +210,15 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
 
 
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description="Evidence report: feature table and screening summary")
+    ap = argparse.ArgumentParser(prog="python -m fraudcase.evidence", description="Evidence report: feature table and screening summary")
     ap.add_argument("--data", type=Path, default=REPO / "data")
     ap.add_argument("--out", type=Path, default=REPO / "output" / "evidence_features.csv")
     args = ap.parse_args(argv)
 
-    df = build(args.data)
+    try:
+        df = build(args.data)
+    except ValueError as e:
+        ap.error(str(e))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     df.drop(columns=["time"]).to_csv(args.out, index=False)
     print(report(df, args.out))

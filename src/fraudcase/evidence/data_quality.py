@@ -74,9 +74,13 @@ def device_id_format(device_id) -> str:
 
 def check_location(lat, lon) -> list[Issue]:
     issues = []
-    if not is_valid_latitude(lat):
+    if not _is_number(lat):
+        issues.append(Issue("ERROR", "latitude", f"{lat!r} is missing or not a number"))
+    elif not is_valid_latitude(lat):
         issues.append(Issue("ERROR", "latitude", f"{lat} outside [-90, 90]"))
-    if not is_valid_longitude(lon):
+    if not _is_number(lon):
+        issues.append(Issue("ERROR", "longitude", f"{lon!r} is missing or not a number"))
+    elif not is_valid_longitude(lon):
         issues.append(Issue("ERROR", "longitude", f"{lon} outside [-180, 180]"))
     if not issues and float(lat) == 0.0 and float(lon) == 0.0:
         issues.append(Issue("WARNING", "location", "(0, 0) usually means a missing GPS fix"))

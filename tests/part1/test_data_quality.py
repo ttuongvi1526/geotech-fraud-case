@@ -1,4 +1,5 @@
 import shutil
+from contextlib import closing
 
 import pandas as pd
 import pytest
@@ -112,5 +113,20 @@ def test_sql_dq_errors_include_duplicate_ids(tmp_path):
     shutil.copytree(REPO / "data", d)
     with open(d / "transactions.csv", "a", encoding="utf-8") as f:
         f.write("\n21,Lan,2020-09-21 10:00,100000,Grab,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A")
-    rows = connect(d).execute("SELECT transaction_id FROM dq_errors WHERE field = 'transaction_id'").fetchall()
+    with closing(connect(d)) as con:
+        rows = con.execute("SELECT transaction_id FROM dq_errors WHERE field = 'transaction_id'").fetchall()
     assert rows == [("21",), ("21",)]
+
+
+def test_missing_coordinate_says_missing_not_out_of_range():
+    issues = check_location(None, 105.85)
+    assert [i.field for i in issues] == ["latitude"] and "missing" in issues[0].message
+
+
+def test_empty_transactions_file_gives_a_clear_error(tmp_path):
+    d = tmp_path / "data"
+    shutil.copytree(REPO / "data", d)
+    header = (d / "transactions.csv").read_text(encoding="utf-8").splitlines()[0]
+    (d / "transactions.csv").write_text(header + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no transaction rows"):
+        build(d)

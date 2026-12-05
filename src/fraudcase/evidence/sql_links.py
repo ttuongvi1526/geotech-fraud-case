@@ -30,24 +30,40 @@ def connect(data_dir: Path = REPO / "data") -> sqlite3.Connection:
     return con
 
 
+def available_queries() -> list[str]:
+    return sorted(p.stem for p in SQL_DIR.glob("*.sql"))
+
+
 def run_query(name: str, con: sqlite3.Connection | None = None) -> pd.DataFrame:
-    con = con or connect()
+    """Run evidence/sql/<name>.sql. Opens (and closes) its own connection if none is given."""
     sql = (SQL_DIR / f"{name}.sql").read_text(encoding="utf-8")
-    return pd.read_sql_query(sql, con)
+    if con is not None:
+        return pd.read_sql_query(sql, con)
+    own = connect()
+    try:
+        return pd.read_sql_query(sql, own)
+    finally:
+        own.close()
 
 
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description="Run the SQL link queries")
+    ap = argparse.ArgumentParser(prog="python -m fraudcase.evidence.sql_links", description="Run the SQL link queries")
     ap.add_argument("--data", type=Path, default=REPO / "data")
-    ap.add_argument("queries", nargs="*")
+    ap.add_argument("queries", nargs="*", help=f"any of: {', '.join(available_queries())} (default: all)")
     args = ap.parse_args(argv)
 
+    unknown = sorted(set(args.queries) - set(available_queries()))
+    if unknown:
+        ap.error(f"unknown query {', '.join(unknown)}; choose from {', '.join(available_queries())}")
+    names = args.queries or available_queries()
     con = connect(args.data)
-    names = args.queries or sorted(p.stem for p in SQL_DIR.glob("*.sql"))
-    with pd.option_context("display.width", 200, "display.max_columns", None):
-        for n in names:
-            print(f"=== {n}.sql ===")
-            print(run_query(n, con).to_string(index=False), end="\n\n")
+    try:
+        with pd.option_context("display.width", 200, "display.max_columns", None):
+            for n in names:
+                print(f"=== {n}.sql ===")
+                print(run_query(n, con).to_string(index=False), end="\n\n")
+    finally:
+        con.close()
 
 
 if __name__ == "__main__":
