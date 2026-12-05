@@ -64,3 +64,11 @@ def test_routing_median_uses_only_earlier_transactions():
     b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
     assert pd.isna(b.loc[1, "prior_median_vnd"])                        # first transaction: no history
     assert b.loc[3, "prior_median_vnd"] == 1_500_000                    # median of #1 and #2 only
+
+
+def test_clean_baseline_leaves_out_the_card_tests():
+    b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
+    assert b.loc[20, "prior_avg_vnd"] == 31_250                         # #16-#19, three of them card tests
+    assert b.loc[20, "clean_prior_avg_vnd"] == 85_000                   # #16 only
+    assert b.loc[20, "n_clean_prior"] == 1                              # too little history to lean on
+    assert b.loc[20, "amount_vs_clean_prior_avg"] == 56.47

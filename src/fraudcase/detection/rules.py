@@ -36,6 +36,14 @@ def rule_b_replay(tx: pd.DataFrame, multiplier: float = RULE_B_MULTIPLIER) -> pd
     # Real-time routing may only use the past: median of the customer's earlier transactions.
     out["prior_median_vnd"] = out.groupby("customer")["amount_vnd"].transform(lambda s: s.shift().expanding().median())
     out["amount_vs_prior_median"] = (out["amount_vnd"] / out["prior_median_vnd"]).round(2)
+    # A baseline that excludes earlier rows under investigation: fraud rows (e.g. card tests)
+    # would otherwise pull the average down or up. n_clean_prior says how much history it has.
+    if "screening_status" in out:
+        clean = out["amount_vnd"].where(out["screening_status"].eq("baseline_candidate"))
+        g = clean.groupby(out["customer"])
+        out["clean_prior_avg_vnd"] = g.transform(lambda s: s.shift().expanding().mean())
+        out["n_clean_prior"] = g.transform(lambda s: s.shift().expanding().count()).fillna(0).astype(int)
+        out["amount_vs_clean_prior_avg"] = (out["amount_vnd"] / out["clean_prior_avg_vnd"]).round(2)
     new_device = ~out["is_usual_device"].astype("boolean").fillna(False)
     out["rule_b"] = (new_device & out["first_at_vendor"] & out["amount_vs_prior_avg"].gt(multiplier)).astype(bool)
     return out.sort_values("transaction_id")

@@ -32,7 +32,7 @@ So A adds almost nothing as a manual queue.
 - The registry country is a coarse proxy: a CDN or VPN exit is registered in one country and used from another. The counts above illustrate the rule's behaviour; they are not a measured precision.
 
 *Rule B* uses the average of each customer's prior transactions:
-- it fires **only on Lan's #20** (153× her prior average);
+- it fires **only on Lan's #20** (153× her prior average). That average includes the card tests #17–19, which pull it *down*. Against her only clean earlier purchase (#16) the ratio is 56.5×, so B fires either way. This is the mirror image of Thao's case: fraud inside the baseline can make B fire more easily as well as less (`rules.rule_b_replay`, `amount_vs_clean_prior_avg`);
 - it misses all of Thao's transactions. Each fraud lifts her average, so no charge exceeds 3× it (ratios 0.8–2.0×);
 - it misses the card tests #17–19, which are small.
 
@@ -138,7 +138,7 @@ No other row fires. A hold at #19 would have stopped the 4.8M charge. The signal
 
 ### 2.2.4 Why A and B miss it
 
-**What is new.** B does catch the cash-out #20 (153.6× Lan's prior average). The signal's own contribution is the burst #17–19 and the **early warning at #19**, which come 14 minutes before the loss. Both rules miss those.
+**What is new.** B does catch the cash-out #20 (153.6× Lan's prior average, or 56.5× her clean history). The signal's own contribution is the burst #17–19 and the **early warning at #19**, which come 14 minutes before the loss. Both rules miss those.
 
 - B requires an amount above 3× the average, so test charges can never trigger it (#17–19 are 0.1–0.6×).
 - A stays silent in the replay: the IPs (156.33.242.x) are registered to the US Senate and the GPS is the White House, so both sides say US. Both values are probably spoofed, which is exactly why a country-match rule misses it. Even if A did fire, it judges each transaction alone, so it could not see "three small charges, then a large one".
@@ -183,4 +183,4 @@ Thao's account was drained in 2–5M charges with no test burst, and the signal 
 - Rule figures are stable daily averages, and their fraud counts are report-based.
 - For the Rule B replay, "average" means the mean of the customer's prior transactions in this dataset (no pre-September history), and "new device" means not the usual device.
 - Step-up (OTP or 3DS) is available and cheap for tier-4 transactions.
-- For the Rule A replay, "IP country" is the registry country of the IP block (RDAP snapshot of 2026-12-05), and "GPS country" is the country of the nearest reference place. A production geolocation service would be more precise, especially for CDN and VPN exits.
+- For the Rule A replay, "IP country" is the registry country of the IP block (RDAP snapshot of 2026-12-05, i.e. today's holder, which may differ from 2020), and "GPS country" is the country of the nearest reference place. A production geolocation service would be more precise, especially for CDN and VPN exits.
