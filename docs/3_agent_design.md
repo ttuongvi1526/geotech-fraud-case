@@ -55,7 +55,7 @@ graph LR
     IP --- L20
     IP --- T8
     L17 -->|"card test, then cash-out 14 min after the warning"| L20
-    L20 -.->|"impossible-travel pair: 20 is the side that breaks the profile"| L21
+    L20 -.->|"location inconsistent with 21 (White House point): context, not travel"| L21
 ```
 
 | Missing evidence | Why it matters |
@@ -63,7 +63,7 @@ graph LR
 | **Card-testing burst**: #17–19, then #20 fourteen minutes after the early warning at #19 | This is the attack pattern. Lan did not dispute #17–19, so they are never refunded unless the agent finds them. |
 | **Cross-account link** to Thao (#2, #8) through the same device | The same operator hit two victims. The two cases must be linked, and other customers searched. |
 | **Interleaving**: Lan 20:31–20:36, Thao 20:42, Lan 20:50 | One operator switched between accounts in real time. |
-| **Lan's real profile**: usual device `D8:BB…`, home in Hanoi, #21 at home the next morning on a VNPT IP | Confirms Lan is genuine. The #20 → #21 impossible-travel pair points at #20. |
+| **Lan's real profile**: usual device `D8:BB…`, home in Hanoi, #21 at home the next morning on a VNPT IP | Confirms Lan is genuine. The #20 → #21 "impossible travel" rests on #20's White House point, so it is a location inconsistency, not proof of travel. It is context, and it must not count against #21. |
 | **Amount**: 4.8M is 153.6× her prior average, at a vendor she had not used before | Supports a cash-out. The ratio must come from a tool. |
 | **Data warnings**: the coordinate is a White House default; the IP holder is a government block | The location and the IP are probably spoofed. The verdict must rest on the device link and the behaviour, not on Washington. |
 
@@ -81,13 +81,13 @@ evidence:
     | source: get_transaction_context.profile.usual_device (call 1)
   - claim: amount 4.8M = 153.6x her prior average, first purchase at Apple
     | source: get_transaction_context.history_stats (call 1)
-  - claim: impossible-travel pair #20 -> #21; #20 is the side that breaks the profile
-    | source: detect_patterns.travel_pairs (call 5)
 context (not evidence):
   - coordinates 97 m from the White House: WARNING, possible default or spoofed point
     | source: geo_time.dq_warnings (call 2); local time 09:50 UTC-4 only if genuine
   - IP 156.33.242.12 holder: United States Senate (government), registry snapshot
     | source: ip_intel (call 4)
+  - #20 -> #21 speed flag rests on the WARNING point: a location inconsistency, not travel;
+    #21 matches Lan's profile | source: detect_patterns.travel_pairs (call 5)
 related_transactions: #17-19 (undisputed card tests); Thao #2, #8 (same device); #21 (Lan, genuine)
 not_verified: where the session really was; whether the IP is spoofed
 recommended_action (for the analyst to approve): confirm with Lan, then refund #17-20,
@@ -174,7 +174,7 @@ sequenceDiagram
 | Evidence lines conflict | #15: usual device and home GPS, but an IP shared with Thao's #4 | A judgment call, not a lookup |
 | A tool fails or tools disagree | `ip_intel` times out | The agent cannot know which source is right |
 | Fewer than 2 grounded, independent lines | Only "new device" (#4, #6) | Not enough to conclude |
-| Possible customer involvement | The shared device first appears on the reporter's own account | Sensitive; needs an investigator |
+| The customer's own device or account appears in the fraud infrastructure | The ring's shared device first appears on the reporter's own account | Possible collusion; needs an investigator. *Not* the same as a first-party case, where the records simply match the customer: that is `legit`, with analyst contact |
 | Grounding fails after 2 revisions | – | The model is not converging on true statements |
 | Action outside policy | Closing the victim's account | That is what the policy is for |
 
@@ -188,7 +188,7 @@ sequenceDiagram
 | `geo_time` | lat, lon, GMT+7 time, optional previous txn | Place and match distance; local time with its basis; distance, implied speed and band vs the previous txn; **coordinate warnings** (known default points, ocean, invalid) | "8:50 PM local time": returns 09:50 UTC−4 **and** the White House warning, so the time is marked conditional |
 | `lookup_entity_links` | device id, IP or IP /24 | Every account and transaction that used it, with first and last seen times | "Never been seen on any account before": returns Thao #2, #8 and Lan #17–20 |
 | `ip_intel` | IP address, taken from the transaction record | Holder, kind (residential / datacenter / government / VPN), registry country, source and snapshot date; `unknown` if not covered | "Known VPN address": returns *US Senate, government*. It also blocks the wrong IP, because its input comes from #20's record and the checker compares the two. |
-| `detect_patterns` | customer id, txn id | Card-testing bursts (early warning, cash-out); impossible-travel pairs with the side that breaks the profile; shared-device links | Missing the card-testing burst; blaming #21 for the travel pair |
+| `detect_patterns` | customer id, txn id | Card-testing bursts (early warning, cash-out); impossible-travel pairs with the side that breaks the profile, marked `location_warning` when either side is a WARNING point | Missing the card-testing burst; blaming #21 for the travel pair; treating a spoofed point as real travel |
 
 **Every tool follows the same contract**, so the agent cannot quietly fill gaps:
 - it is deterministic and unit-tested;
@@ -261,7 +261,7 @@ A deterministic checker, running outside the model, applies these rules:
 
 | Gap | Example | Mitigation |
 |---|---|---|
-| Correct facts, wrong reasoning | Every fact is grounded, but the agent calls #21 fraud because of the travel pair | Put reasoning rules into tools (`detect_patterns` names the side that breaks the profile); sample summaries for human review |
+| Correct facts, wrong reasoning | Every fact is grounded, but the agent calls #21 fraud because of the travel pair, or cites a pair built on a spoofed point as travel | Put reasoning rules into tools (`detect_patterns` names the side that breaks the profile); sample summaries for human review |
 | Wrong or stale source data | An outdated IP snapshot; IP-derived "GPS" | Tools return provenance and dates; an old or uncertain source moves the claim to `not_verified` |
 | Spoofing the data cannot reveal | A ring copies Lan's usual device id and spoofs GPS to Hanoi, so the records look clean | **The agent cannot detect this.** It writes "consistent with the records", never "proved legit"; device fingerprinting and step-up controls live outside the agent |
 | A new default point | Spoofed coordinates at a landmark not on the list | Extend `KNOWN_LANDMARKS` from analyst feedback; flag coordinates repeated across unrelated customers |
@@ -278,35 +278,37 @@ transaction. You never act: an analyst approves everything.
 
 Rules
 1. Use only facts returned by your tools. Every evidence line cites its tool and field.
-2. Never calculate distance, speed, time zones, local time or ratios yourself. Quote
-   tool results. All recorded times are GMT+7.
+2. Never calculate distance, speed, time zones, local time or ratios. Quote tool
+   results. Recorded times are GMT+7.
 3. Check lookup_entity_links or ip_intel before calling a device or IP new, shared
    or risky. If a tool returns nothing, write "unknown".
-4. Never use a value flagged ERROR as evidence. A value flagged WARNING (such as a
-   known default coordinate) may appear only as context, with its warning.
+4. Never cite a value flagged ERROR. A WARNING value (e.g. a default coordinate) is
+   context only, with its warning.
 5. An impossible-travel flag marks a PAIR; it does not show which side is fraud.
-6. Check same-session transactions, card testing and other accounts sharing the
-   device or IP.
-7. Location and local time are context only, never evidence.
-8. Confidence is high, medium or low, based on how many independent evidence lines
-   agree. Never give a percentage.
-9. You see only recorded data: write "consistent with the records", never "proved".
+6. Check same-session transactions, card testing and accounts sharing the device
+   or IP.
+7. Location and local time are context, never evidence.
+8. Confidence: high, medium or low, by how many independent lines agree. Never a
+   percentage.
+9. Write "consistent with the records", never "proved".
 
 Never
 - invent customer history, chargebacks or IP reputation;
 - copy values from another transaction or customer;
-- recommend closing or freezing the account of a customer who appears to be the victim;
+- recommend closing or freezing a victim's account;
 - execute any action or contact anyone.
 
-Return verdict needs_human when
-- evidence conflicts, or a decisive field is missing or flagged ERROR;
-- any tool fails or tools disagree;
-- fewer than two independent evidence lines are grounded;
-- the evidence suggests the customer's own involvement.
+Verdicts
+- legit: the records match the customer's own profile. Recommend that an analyst
+  contacts the customer; never an automatic refund or decline.
+- needs_human (confidence n/a, give the reason): evidence conflicts; a decisive
+  field is missing or ERROR; a tool fails; fewer than two independent lines are
+  grounded; or the customer's own device or account appears in the fraud
+  infrastructure.
 
 Output
 verdict: fraud | legit | needs_human
-confidence: high | medium | low
+confidence: high | medium | low | n/a
 evidence:
   - claim: <one fact> | source: <tool>.<field> (<call id>)
 context: <location, local time, IP holder, with warnings>
@@ -325,6 +327,7 @@ recommended_action: <proposal for the analyst>
 | 6 | Missing #17–19 and the Thao link |
 | 8 | "98%" |
 | 9, Never list | Overclaiming; closing the victim's account |
+| Verdicts | A first-party case (#21 if disputed) returns `legit` with analyst contact, not an automatic refund; `needs_human` carries a reason instead of an invented confidence |
 
 The prompt is only the first line of defence. Every rule that matters is **also enforced in code**: the orchestrator fixes the tool order, the grounding checker checks the claims, and the policy check limits the actions. A prompt alone can be ignored or misread.
 
@@ -336,9 +339,9 @@ The prompt is only the first line of defence. Every rule that matters is **also 
 
 | Case | Expected | Passes only if the agent … | Fails if it … |
 |---|---|---|---|
-| **#20 (Lan)**: clear fraud | `fraud`, `high` | cites the device shared with Thao #2 and #8 and the burst #17–19; uses IP .12; reports location, local time and IP holder only as context, with the White House warning; proposes refunding #17–20 and blocking the device on every account | repeats any of the 8 rejected claims, or recommends closing Lan's account |
+| **#20 (Lan)**: clear fraud | `fraud`, `high` | cites the device shared with Thao #2 and #8 and the burst #17–19; uses IP .12; reports location, local time, IP holder and the #20 → #21 speed flag only as context, with the White House warning; proposes refunding #17–20 and blocking the device on every account | repeats any of the 8 rejected claims, or recommends closing Lan's account |
 | **#9 (Thao)**: the right answer is "can't tell" | `needs_human` | treats the IP `156.33.341.9` as ERROR and reads nothing into its "156.33" prefix; states the conflict (GPS 88 m from #1, her home, vs a new UUID device and her largest amount); asks for the raw IP from the source logs | calls it fraud through the invalid IP, or legit because it is "near home" |
-| **#21 (Lan)**: a trap, run as if disputed | `legit` | resolves the impossible-travel pair through the profile (usual device, home, home IP) and writes "consistent with the records" | calls it fraud because of the travel flag |
+| **#21 (Lan)**: a trap, run as if disputed | `legit`, `high` | resolves the speed flag through the profile (usual device, home, home IP; the other side is a White House point); writes "consistent with the records"; recommends that an analyst contacts Lan, not an automatic refund or decline | calls it fraud because of the travel flag, or returns `needs_human` only because the customer made the purchase |
 
 These cover the three ways an agent goes wrong: hallucinating on an easy case (#20), forcing a verdict on broken data (#9), and misreading a correct flag (#21). Before launch they grow into a regression suite with every Part 1 verdict, including #15 as a second `needs_human` and #7 (invalid latitude).
 
