@@ -106,7 +106,10 @@ flowchart TD
     A(["Disputed transaction id"]) --> B{"Intake: case exists<br/>and id valid?"}
     B -- no --> H1[["needs_human: bad input"]]
     B -- yes --> C["Gather facts: orchestrator calls all 5 tools"]
-    C --> D{"Any tool failed or<br/>returned inconsistent data?"}
+    C --> C2{"Tool output names a new<br/>entity worth checking?<br/>budget left (max 5)?"}
+    C2 -- yes --> C3["Follow-up call proposed by the LLM,<br/>allow-listed tool, entity from tool output"]
+    C3 --> C2
+    C2 -- no --> D{"Any tool failed or<br/>returned inconsistent data?"}
     D -- yes --> H2[["needs_human: tool failure"]]
     D -- no --> E{"Pre-check: decisive field<br/>is ERROR, or evidence<br/>lines conflict?"}
     E -- yes --> H3[["needs_human: conflict or broken data"]]
@@ -124,7 +127,7 @@ flowchart TD
 | Step | What happens | Tools | Self-check | Hands off when |
 |---|---|---|---|---|
 | 1. Intake | Validate the id and load the case | – | id exists and belongs to a dispute | input invalid or case missing |
-| 2. Gather | Fetch every fact **before** writing. The orchestrator, not the model, picks the tools, so the model cannot skip the device lookup. | all 5 | each tool returns `ok`, a source and an as-of date | a tool fails, or two tools disagree |
+| 2. Gather | Fetch every fact **before** writing. A fixed first pass runs all 5 tools, so the model cannot skip the device lookup. Then the model may propose up to 5 follow-up calls (e.g. the IPs of Thao's #8), on entities that appeared in tool output only. | all 5, then follow-ups | each tool returns `ok`, a source and an as-of date; follow-ups stay on the allow-list and the budget | a tool fails, or two tools disagree |
 | 3. Pre-check | Read the data-quality flags and the direction of the evidence | – | no decisive field is ERROR; evidence lines agree | conflict, or a broken decisive field (#9's IP) |
 | 4. Draft | Verdict, confidence and evidence in a fixed schema | – | – | – |
 | 5. Grounding | A deterministic checker verifies every claim and the completeness checklist (§3.4) | re-reads tool outputs | citation, value match, recompute, absolutes, data quality, rubric | still failing after 2 revisions |
@@ -153,7 +156,11 @@ sequenceDiagram
     T-->>O: United States Senate, government, US, as_of 2026-12-05 (txn 2020-09-19)
     O->>T: detect_patterns(Lan, 20)
     T-->>O: burst 17-19, cash-out 20, travel pair 20-21
-    O->>M: tool outputs + system prompt
+    O->>M: first-pass outputs - any follow-up?
+    M-->>O: lookup_entity_links(156.33.242.x)
+    O->>T: lookup_entity_links(156.33.242.x) - allow-listed, call 1 of 5
+    T-->>O: Thao 8, Lan 17-20
+    O->>M: all tool outputs + system prompt
     M-->>O: draft summary with citations
     O->>G: draft + tool outputs
     alt a claim fails
@@ -226,6 +233,8 @@ type:     entity_link          # entity_link | value | computed | absolute | con
 entities: {device: "A8:20:66:58:8D:41", accounts: 2}
 source:   {tool: lookup_entity_links, call_id: 3, field: accounts}
 ```
+
+The text the analyst reads is **rendered from the claims that pass**, by a template. The model writes no free prose that could bypass the checker.
 
 A deterministic checker, running outside the model, applies these rules:
 
