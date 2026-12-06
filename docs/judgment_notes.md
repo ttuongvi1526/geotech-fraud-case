@@ -27,7 +27,7 @@ A transaction is a `baseline_candidate` only if all of these hold:
 - it has no data error or warning;
 - it has no impossible-travel flag;
 - it shares no device, IP or IP /24 with another customer;
-- its amount is below 3× the customer's median and is not the customer's largest.
+- its amount is below 3× the median of the customer's earlier clean-profile transactions (usual device, home city, no data issue) and is not the largest so far. Both use only earlier rows, so the screen never looks ahead.
 
 Everything else is `needs_investigation`.
 
@@ -62,7 +62,7 @@ What remains is "new device, abroad", which is a profile deviation, not proof. C
 
 ### J5. Minh's #15 and the card freeze on Sep 12
 
-- **#15 stays `can't tell`, without a lean.** Its device, GPS and amount are normal. Its IP `173.166.164.121` is the same as on Thao's #4, and it is not the VPN IP Minh used while travelling (`103.252.200.14`). Device and GPS can both be imitated, so a clean profile does not cancel an unexplained shared IP.
+- **#15 stays `can't tell`, without a lean.** Its device, GPS and amount are normal. Its IP `173.166.164.121` is the same as on Thao's #4, and it is not the VPN IP Minh used while travelling (`103.252.200.14`). Whether it is his employer's VPN exit is unknown until GeoTech has the egress list; if it is, #15 leans legit and #4 ties the ring to that network instead. Device and GPS can both be imitated, so a clean profile does not cancel an unexplained shared IP.
 - **The freeze:** GeoTech's data has no log of which rule fired, so I cannot say for certain why the card was frozen. What I can judge is the response. A hard freeze without a verification call is too blunt for a customer the bank already knows travels and uses a VPN. Meanwhile Thao's account kept being charged through Sep 25. The process lacks a verification step (call or OTP) between "flag" and "freeze", and it focused on the wrong account.
 
 ### J6. Cross-check hypothesis on Thao, and the confidence scale
@@ -93,7 +93,7 @@ The code enforces this: the place and time columns never feed into `screening_re
 | Spare review capacity | ~50 slots go to the new signal, not to A-only flags | The card-testing signal's real volume and precision are unknown until shadow data exists |
 | New signal | **Card testing** (burst of small charges on an unfamiliar device, then cash-out), chosen from three candidates | It is silent on Thao-style drains with no tests, so other layers must cover them (`2_detection_design.md` §2.2.7) |
 | Two stages | Separate **early warning** (hold further charges) from **cash-out** (block and review) | Prevention needs real-time scoring. Run as a batch job, it only labels the loss |
-| Rule B replay | "Average" = mean of the customer's prior transactions in this dataset | The mechanism (fraud raising the average) is robust. The exact ratios for Thao depend on her unknown pre-September history |
+| Rule B replay | "Average" = mean of the customer's prior transactions in this dataset, plus a clean-baseline check | A clean baseline does not rescue B for Thao: her fraud rows are 2.0–3.0× her one clean purchase, at or below the 3× bar, and B would fire on the undecided #6, #7, #9 instead. The ratios also depend on her unknown pre-September history |
 
 ### J9. Why card testing over the other candidates
 
@@ -130,7 +130,9 @@ I used an AI coding assistant to draft code, tests and first versions of the ana
 
 ### J12. What I took from an external review, and what I kept
 
-A senior analyst reviewed Parts 1–2. I re-checked every claim against the data or an RDAP lookup before acting on it.
+An external review covered Parts 1–2 in a first round and the whole submission in a second. I re-checked every point against the data or an RDAP lookup before acting on it.
+
+**First round**
 
 | Review point | What I did |
 |---|---|
@@ -142,7 +144,20 @@ A senior analyst reviewed Parts 1–2. I re-checked every claim against the data
 | Tier-4 routing used a median that looked ahead | Accepted. It now uses only the median of earlier transactions |
 | Device churn cited in Part 2 but not Part 1, and miscounted | Accepted. Part 1 now has the churn paragraph; the count is 7 distinct devices, not 8 |
 
+**Second round**
+
+| Review point | What I did |
+|---|---|
+| #3, #5 and #10 lean on the Senate range I call spoofed, so "the verdicts rest on device links" was not true for them | Accepted. The argument is now explicit (a fabricated value repeated across sessions still marks one operator's tooling), #3 and #10 drop to Medium under my own rule, and §1.4 says what happens if the range is set aside |
+| The IP and country lookups only know the 21 case rows | Accepted. An unknown value now says why (not in snapshot, no reference place, ERROR), both reports print a coverage section, and the docs name the production sources |
+| "B misses Thao because fraud raises the average" is wrong by my own clean ratios | Accepted. Her fraud rows are 2.0–3.0× her one clean purchase. The real cause is a thin history and charges kept at or below 3×; the fix is a cumulative-spend and churn signal, not a better average |
+| "It is not his VPN" overreaches | Accepted. Now "unknown until the egress list" |
+| Lan disputed 1 of "5" fraud charges | Corrected to 4 (#17–20) |
+| The prompt's "customer's own device or account is part of the fraud" covers every takeover | Accepted. Now "the customer's usual device appears in the fraud cluster" |
+| #21's screening reason still said "impossible travel" | Accepted. It names the WARNING side, like the pair section |
+| Part 1 screening used a whole-month median; the clean baseline used the screening result | Accepted. Both use earlier clean-profile rows only; a test adds later rows and checks that nothing earlier changes |
+
 What I kept:
-- **No verdict changes.** The IP holders and the White House point weaken location, local time and IP-vs-GPS readings, but the fraud verdicts rest on device links, which do not depend on them.
+- **No verdict changes, two confidence changes.** The IP holders and the White House point weaken location, local time and IP-vs-GPS readings. #2, #8 and #17–20 rest on device `A8:20…`. #3, #5 and #10 rest on the 156.33.241.x range as a tooling fingerprint, so they are Medium.
 - **#4, #6, #7, #9 and #15 stay `can't tell`.** A Comcast business IP shared by #4 and #15 is a reason to ask, not a link to the ring.
 - **The combined rule decision.** I made it explicit in one line (B in the review queue now, A in shadow and later a conditional step-up) rather than switching to "B only".
