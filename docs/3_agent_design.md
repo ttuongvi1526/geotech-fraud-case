@@ -181,7 +181,7 @@ sequenceDiagram
 | Evidence lines conflict | #15: usual device and home GPS, but an IP shared with Thao's #4 | A judgment call, not a lookup |
 | A tool fails or tools disagree | `ip_intel` times out | The agent cannot know which source is right |
 | Fewer than 2 grounded, independent lines | Only "new device" (#4, #6) | Not enough to conclude |
-| The customer's own device or account appears in the fraud infrastructure | The ring's shared device first appears on the reporter's own account | Possible collusion; needs an investigator. *Not* the same as a first-party case, where the records simply match the customer: that is `legit`, with analyst contact |
+| The customer's **usual** device appears in the fraud cluster | Lan's usual device `D8:BB…` showing up on the card tests, or the ring's device on the reporter's own genuine purchases | Possible collusion or a compromised phone; needs an investigator. A takeover *on* the victim's account does **not** trigger this: #20 happens on Lan's account from the ring's device and stays `fraud`, `high`. Nor is it a first-party case, where the records simply match the customer: that is `legit`, with analyst contact |
 | Grounding fails after 2 revisions | – | The model is not converging on true statements |
 | Action outside policy | Closing the victim's account | That is what the policy is for |
 
@@ -310,7 +310,8 @@ Verdicts
   contacts the customer; never an automatic refund or decline.
 - needs_human (confidence n/a, give the reason): evidence conflicts; a decisive
   field is missing or ERROR; a tool fails; fewer than two independent lines are
-  grounded; or the customer's own device or account is part of the fraud.
+  grounded; or the customer's usual device appears in the fraud cluster (fraud
+  on their account from another device does not count).
 
 Output
 verdict: fraud | legit | needs_human
@@ -379,5 +380,5 @@ It moves on only while both measures stay on target, and goes back to shadow if 
 
 1. Build the grounding checker as code over the claim schema, using the Part 1–2 modules as the tools, and run it on the original #20 summary as its first test.
 2. Turn every Part 1 verdict into a regression case, with the expected verdict and the claims the agent must make or must not make.
-3. Replace the dated RDAP snapshot behind `ip_intel` with a live IP-intelligence source that labels VPN, hosting and residential addresses.
+3. Replace the hand-built lookups, which only know the 21 case rows: the dated RDAP snapshot behind `ip_intel` with a live IP-intelligence source that labels VPN, hosting and residential addresses, and the 8 reference places behind `geo_time` with a geolocation and reverse-geocoding service. Until then both tools return `unknown` for a new IP or place, and that is a reason for `needs_human`, not a guess.
 4. Measure the handoff and override rates in shadow before any analyst relies on the agent.
