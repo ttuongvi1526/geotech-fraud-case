@@ -1,6 +1,6 @@
 # Judgment notes
 
-This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, how I used and filtered AI output in J10–J11, and what I took from an external review in J12. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
+This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, how I used and filtered AI output in J10–J11, the four rounds of AI-assisted review and what I took from each in J12, and the trade-offs in the last changes in J13. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
 
 ## Part 1 – Judgment calls
 
@@ -124,13 +124,32 @@ I chose card testing even though the shared-device link had the strongest Part 1
 
 The practice behind these changes: every number in the write-ups comes from code I ran, every rule or signal has tests for edge cases and bad data, and I treat an AI suggestion as a draft to check rather than an answer.
 
-### J11. How I used AI tools (paragraph for the write-up)
+### J11. How I used AI tools: the full picture
 
-I used an AI coding assistant to draft code, tests and first versions of the analysis. I then checked its output against the data and my own reasoning. I kept what I could verify by running code. I rejected what relied on weak or circular evidence: for example, the AI wanted to read meaning into the invalid IP of #9 and to label #4 and #6 as fraud based only on Thao's general complaint, and I kept all three as `can't tell`. In Part 2 it proposed sending every Rule A flag to automatic OTP. I disagreed, because that would add friction for over a thousand honest customers a day, mostly travellers like Minh. I narrowed Rule A to a conditional, shadow-first tier instead. In Part 3 the AI's first review of the #20 summary accepted "Washington" as a fact and called "known VPN" merely unsourced; after checking the coordinates and the RDAP registry, I treated the location as a likely default point and the IP as a government block, both context only.
+I used AI throughout, in three roles. This section lists all of them, so the panel can weigh what is mine.
 
-### J12. What I took from an external review, and what I kept
+| Role | What the AI did | What I did |
+|---|---|---|
+| **Coding assistant** (an AI coding agent in my editor and terminal) | Drafted most of the code and tests in `src/` and `tests/`, first versions of the analysis docs and the write-up, and the commit messages. In the later rounds it also implemented the review's suggested fixes, often close to the wording of the suggested solution | Set the task for each step, chose which suggestions to apply, ran every report and test, and checked each number against the data before keeping it (J10) |
+| **Reviewer** (AI-assisted review reports) | Four rounds of review of the repo against the brief, each with a score, a list of issues and suggested solutions (J12). Rounds 1–2 found bugs and overreaching claims; rounds 3–4 also proposed enhancements, which I built | Re-checked each point against the data or an RDAP lookup before acting; rejected or narrowed some (J12, "What I kept") |
+| **Part 3 critique** | A first review of the #20 summary | Disagreed on two points (below) |
 
-An external review covered Parts 1–2 in a first round and the whole submission in a second. I re-checked every point against the data or an RDAP lookup before acting on it.
+**Where my own judgment is.** The Part 1 verdicts and their confidence, keeping #4, #6, #7, #9 and #15 as `can't tell`, the choice of card testing as the new signal, the combined rule decision (B in the queue, A in shadow) and the Part 3 principles (read-only agent, claims with citations, the human decides). The later structure (the known-bad list, the drain signal, the money table, the coded grounding checker, the wording check and the templated analyst text) came from review suggestions that I accepted and checked; the trade-offs I accept are in J13.
+
+**Where I disagreed with the AI.** It wanted to read meaning into the invalid IP of #9 and to label #4 and #6 as fraud based only on Thao's general complaint; I kept all three as `can't tell`. In Part 2 it proposed sending every Rule A flag to automatic OTP. I disagreed, because that would add friction for over a thousand honest customers a day, mostly travellers like Minh, and narrowed Rule A to a conditional, shadow-first tier instead. In Part 3 its first review of the #20 summary accepted "Washington" as a fact and called "known VPN" merely unsourced; after checking the coordinates and the RDAP registry, I treated the location as a likely default point and the IP as a government block, both context only.
+
+### J12. The four review rounds, and what I took from each
+
+Each round was an AI-assisted review report on the repo; I acted on it in the commits that followed. I re-checked every point against the data or an RDAP lookup before acting on it. The times below are commit times from `git log`.
+
+| Round | Commits that followed | Scope |
+|---|---|---|
+| 1 | Dec 5, 19:57–23:46 (21 commits). Fixes to Parts 1–2 until 20:54; Part 3 written and corrected from 21:32 | Parts 1–2: code bugs, missing IP-ownership check, the White House point, Rule A not replayed; Part 3 missing |
+| 2 | Dec 6, 12:44–13:15 (8 commits) | Whole submission: verdicts resting on the Senate range, overreaching claims, an ambiguous prompt rule |
+| 3 | Dec 6, 18:55–19:54 (9 commits) | Whole submission: a repeat attack with no route, write-up length, hard-coded lookups, two baselines; plus suggested enhancements |
+| 4 | the latest commits, after 19:54 on Dec 6 | Whole submission: the grounding check ignored claim wording, routing action, the known-bad seed, thin regression cases; plus a mutation test |
+
+Not in a round: Dec 4 (13 commits, the first versions of Parts 1–2) and Dec 5, 15:40–15:52 (6 commits: regrouping the repo by case part, two doc clarifications and three bug fixes).
 
 **First round**
 
@@ -157,6 +176,29 @@ An external review covered Parts 1–2 in a first round and the whole submission
 | #21's screening reason still said "impossible travel" | Accepted. It names the WARNING side, like the pair section |
 | Part 1 screening used a whole-month median; the clean baseline used the screening result | Accepted. Both use earlier clean-profile rows only; a test adds later rows and checks that nothing earlier changes |
 
+**Third round**
+
+| Review point | What I did |
+|---|---|
+| A repeat charge from the ring's device `A8:20…` got no route: it passes A, B and card testing | Accepted. A known-bad list of devices and IP ranges, with a no-hindsight replay (§2.3) |
+| Thao's account was drained in medium charges that no per-transaction rule sees | Accepted the suggested signal: 7-day new-device spend and device count, in shadow (§2.4) |
+| Card testing only within one customer and 10 minutes | Accepted. Cross-account and 24-hour variants in shadow; they find nothing new on the case data |
+| Signals compared only by count | Accepted. A table by fraud VND per flag (§2.5) |
+| The grounding check was only designed, not built | Accepted. The five tools, the pre-check and the checker now run as code |
+| Lookups hand-built in code; two different clean baselines; write-up over 3 pages | Accepted. CSV lookups behind interfaces; one clean median; the write-up shortened |
+| The verdicts did not say which assumptions they depend on | Accepted. A table of which verdicts change under each assumption (Part 1 §1.4) |
+
+**Fourth round**
+
+| Review point | What I did |
+|---|---|
+| The grounding check compared each claim's value with the tool but never its wording, and the analyst read the wording | Accepted both suggested fixes: the analyst's text is now written by templates from tool values, and the checker also compares the wording with the value. Added the two false-wording probes as a fixture that must fail |
+| #20 matched Rule B first, so a confirmed cash-out went to review instead of being blocked | Accepted. Priority and action are chosen separately (J13) |
+| The known-bad seed included 156.33.241.0/24, which comes from unconfirmed verdicts; the seed was in code | Accepted. The seed is a CSV; that range is `pending`; ranges are checked for noise at load. The confirmed entries now catch nothing on the case data |
+| "21/21 regression cases" tested only the pre-check | Accepted. Claims fixtures for #21, #13 and a wrong #4 summary; the regression prints the pre-check and grounding counts separately |
+| Suggested enhancement: a mutation test of the checker | Built: 35 one-element changes, all rejected. It found one gap while I built it (a transaction number elsewhere in the same tool output was accepted), which I closed |
+| Suggested enhancements not done: a synthetic month to measure the shadow signals; a sixth tool for the detection signals | Not built. The `detect_patterns` tool now returns the routing (tier, action, signals), which covers part of the second |
+
 What I kept:
 - **No verdict changes, two confidence changes.** The IP holders and the White House point weaken location, local time and IP-vs-GPS readings. #2, #8 and #17–20 rest on device `A8:20…`. #3, #5 and #10 rest on the 156.33.241.x range as a tooling fingerprint, so they are Medium.
 - **#4, #6, #7, #9 and #15 stay `can't tell`.** A Comcast business IP shared by #4 and #15 is a reason to ask, not a link to the ring.
@@ -166,11 +208,13 @@ What I kept:
 
 | Decision | What I chose | Trade-off I accept |
 |---|---|---|
-| Known-bad list | Checked before every tier. A device match goes to tier 1 (block and review), a /24 range alone to tier 2 (manual review). Devices stay until removed; ranges expire after 30 days | A range is shared and reassigned, so a range match never blocks on its own. 30 days is my judgment and needs the weekly match check to tune |
-| Seed date | The seed entries count from Sep 20, the day after Lan's dispute, so the replay never uses hindsight | The brief gives no confirmation date. On the case data the list catches only #10; the ring's own device is listed too late for #20 |
+| Known-bad list | A data file (`data/lookups/known_bad.csv`). A device match goes to tier 1 (block and review), a /24 range alone to tier 2 (manual review). Devices stay until removed; ranges expire after 30 days. Every range is searched across customers when the list is loaded, and a noisy one is refused | A range is shared and reassigned, so a range match never blocks on its own. 30 days is my judgment and needs the weekly match check to tune |
+| Seed | Only the confirmed case seeds confirmed entries: `A8:20…` and 156.33.242.0/24 from #20. 156.33.241.0/24 comes from Thao's Medium-confidence verdicts, so it is `pending`: a match goes to review and is reported apart. Entries count from Sep 20, the day after Lan's dispute | The brief gives no confirmation date. On the case data the confirmed entries catch **nothing**; #10 is caught only by the pending range. The list's value is the repeat attack, not this replay |
+| Routing: priority vs action | A row takes the highest queue priority and, separately, the strongest action among all signals that fired | #20 is now blocked (card-test cash-out) at tier-2 priority (Rule B). A strong action from a low-priority signal can block a row the queue would see late, so every blocked row is still reviewed |
 | Drain thresholds | More than 5x the clean baseline on at least 3 new devices in 7 days; below 3 clean rows, the larger of the customer's median and a 1M population default | 5x, 3 devices and 1M are starting points, not fitted values. It also holds 3 `can't tell` rows on Thao's account, so it stays in shadow until its precision is measured |
 | One clean baseline | The median of earlier clean rows, used by Part 1 screening, the Rule B check and the drain signal | Rule B itself keeps the brief's definition (mean of all prior transactions), so the replay stays faithful to the rule as given |
 | Card-testing variants | Cross-account and 24-hour versions run in shadow; the 10-minute per-customer rule stays the fast path | Their volume on full traffic is unknown; on the case data they find nothing new |
+| What the analyst reads | Every evidence and context line is written by a template over the cited tool value (`agent/templates.py`); the model's wording is never shown. The checker also compares the wording with the value (every number, IP, device, transaction, date, time and time zone; absolute words such as "never" must agree with the value; "VPN" needs the IP tool to say so) | The rendered text is plainer than a model's. The wording check is strict, so a correct draft that adds a rule parameter ("3 charges in 5 min") is sent back; I prefer a revision to a false sentence with a valid citation |
 | Grounding check outcomes | Three outcomes, not two: pass, fail, and "moved to context" for a true value that carries a WARNING (Washington) | A summary that relies on a WARNING value still passes, but only as context, and the completeness check asks for the flag to be stated |
 | Hand-off order | Usual device in the cluster is checked before conflict, because it is the more specific reason | An analyst sees one reason, not all of them; the hand-off packet carries the facts for the rest |
 | Lookups | CSV files in `data/lookups/` behind `ip_intel` and `geo_country`, copied with the data folder | A new row still needs a person to add a line until a production feed sits behind the same interface |
