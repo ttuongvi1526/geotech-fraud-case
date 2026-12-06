@@ -22,7 +22,7 @@ def detection_table(df: pd.DataFrame) -> pd.DataFrame:
     multiply or drop rows. Routing uses only the past (median of earlier transactions)."""
     b = rule_b_replay(df)[["prior_avg_vnd", "first_at_vendor", "amount_vs_prior_avg",
                            "prior_median_vnd", "amount_vs_prior_median", "rule_b",
-                           "clean_prior_avg_vnd", "amount_vs_clean_prior_avg", "rule_b_clean"]]
+                           "rule_b_clean"]]
     a = rule_a_replay(df)[["rule_a", "rule_a_note"]]
     out = card_testing_alerts(df).join(b).join(a)
     routes = [
@@ -49,13 +49,14 @@ def report(df: pd.DataFrame) -> str:
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} IP {ip:<2} ({holder:<27}) GPS {gps:<2} -> {verdict}")
 
     lines += ["", "[3] Rule B replayed on the case data (non-usual devices). Right: the same rule against the",
-              "    average of earlier clean rows (usual device, home city, no data issue); a check, not routed"]
+              "    clean baseline, the median of earlier clean rows (usual device, home city, no data issue;",
+              "    the same column Part 1 screens on); a check, not routed"]
     for r in t[~t["is_usual_device"]].itertuples():
         ratio = "-" if pd.isna(r.amount_vs_prior_avg) else f"{r.amount_vs_prior_avg:.1f}x"
-        clean = "-" if pd.isna(r.amount_vs_clean_prior_avg) else f"{r.amount_vs_clean_prior_avg:.1f}x"
+        clean = "-" if pd.isna(r.amount_vs_clean_prior_median) else f"{r.amount_vs_clean_prior_median:.1f}x"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.amount_vnd:>10,.0f}  vs prior avg {ratio:>7}"
                      f"  first@vendor={'Y' if r.first_at_vendor else 'N'}  -> {'FLAG' if r.rule_b else '-':<4}"
-                     f" | vs clean avg {clean:>6} (n={r.n_clean_prior}) -> {'FLAG' if r.rule_b_clean else '-'}")
+                     f" | vs clean median {clean:>6} (n={r.n_clean_prior}) -> {'FLAG' if r.rule_b_clean else '-'}")
 
     lines += ["", "[4] Card testing"]
     bursts = find_bursts(df)

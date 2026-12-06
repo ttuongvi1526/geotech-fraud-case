@@ -36,26 +36,18 @@ def rule_b_replay(tx: pd.DataFrame, multiplier: float = RULE_B_MULTIPLIER) -> pd
     # Real-time routing may only use the past: median of the customer's earlier transactions.
     out["prior_median_vnd"] = out.groupby("customer")["amount_vnd"].transform(lambda s: s.shift().expanding().median())
     out["amount_vs_prior_median"] = (out["amount_vnd"] / out["prior_median_vnd"]).round(2)
-    # A baseline from earlier clean-profile rows only (usual device, home city, no data issue;
-    # evidence.analysis.add_amount_baseline). These are properties of each row known when it
-    # happens, so the baseline never looks ahead and does not depend on the screening result.
-    # Fraud rows (e.g. card tests) would otherwise pull the average down or up.
-    # n_clean_prior says how much history it has.
-    if "is_clean_profile" in out:
-        clean = out["amount_vnd"].where(out["is_clean_profile"].astype(bool))
-        g = clean.groupby(out["customer"])
-        out["clean_prior_avg_vnd"] = g.transform(lambda s: s.shift().expanding().mean())
-        if "n_clean_prior" not in out:     # already set by the evidence feature table
-            out["n_clean_prior"] = g.transform(lambda s: s.shift().expanding().count()).fillna(0).astype(int)
-        out["amount_vs_clean_prior_avg"] = (out["amount_vnd"] / out["clean_prior_avg_vnd"]).round(2)
     new_device = ~out["is_usual_device"].astype("boolean").fillna(False)
     out["rule_b"] = (new_device & out["first_at_vendor"] & out["amount_vs_prior_avg"].gt(multiplier)).astype(bool)
-    if "amount_vs_clean_prior_avg" in out:
-        # Counterfactual only (not routed): Rule B with the clean baseline. On the case data it
+    # The clean baseline has ONE definition, evidence.analysis.add_amount_baseline: the median of
+    # the customer's earlier clean-profile rows (usual device, home city, no data issue), with
+    # n_clean_prior rows behind it. Part 1 screening and this counterfactual read the same columns,
+    # so the two parts can never report different ratios for the same row.
+    if "clean_prior_median_vnd" in out:
+        ratio = out["amount_vnd"] / out["clean_prior_median_vnd"]
+        # Counterfactual only (not routed): Rule B against the clean baseline. On the case data it
         # still misses every Thao fraud row, because the ring stayed at or below 3x her one clean
         # purchase, and it would fire on the undecided #6, #7 and #9.
-        out["rule_b_clean"] = (new_device & out["first_at_vendor"]
-                               & out["amount_vs_clean_prior_avg"].gt(multiplier)).astype(bool)
+        out["rule_b_clean"] = (new_device & out["first_at_vendor"] & ratio.gt(multiplier)).astype(bool)
     return out.sort_values("transaction_id")
 
 

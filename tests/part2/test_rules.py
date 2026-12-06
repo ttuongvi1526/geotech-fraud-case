@@ -67,18 +67,18 @@ def test_routing_median_uses_only_earlier_transactions():
 
 
 def test_clean_baseline_does_not_fix_rule_b_for_thao():
-    """Review N-3: against her one clean purchase the ring stays at or below 3x, so a clean
-    baseline still misses every Thao fraud row and would fire on the undecided #6, #7, #9."""
+    """Against her one clean purchase the ring stays at or below 3x, so a clean baseline still
+    misses every Thao fraud row and would fire on the undecided #6, #7, #9."""
     b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
     assert sorted(b.index[b["rule_b_clean"]]) == [6, 7, 9, 20]
-    assert b.loc[[2, 3, 5, 8, 10], "amount_vs_clean_prior_avg"].max() == 3.0   # fraud verdicts: never above 3x
-    assert b.loc[[2, 3, 5, 8, 10], "n_clean_prior"].eq(1).all()                 # thin, one-row history
+    assert b.loc[[2, 3, 5, 8, 10], "amount_vs_clean_prior_median"].max() == 3.0   # fraud verdicts: never above 3x
+    assert b.loc[[2, 3, 5, 8, 10], "n_clean_prior"].eq(1).all()                    # thin, one-row history
 
 
 def test_clean_baseline_does_not_depend_on_screening():
     df = build(REPO / "data")
-    with_status = rule_b_replay(df)["clean_prior_avg_vnd"]
-    without = rule_b_replay(df.drop(columns=["screening_status", "screening_reasons"]))["clean_prior_avg_vnd"]
+    with_status = rule_b_replay(df)["rule_b_clean"]
+    without = rule_b_replay(df.drop(columns=["screening_status", "screening_reasons"]))["rule_b_clean"]
     pd.testing.assert_series_equal(with_status, without)
 
 
@@ -94,6 +94,26 @@ def test_rule_a_unknown_says_why():
 def test_clean_baseline_leaves_out_the_card_tests():
     b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
     assert b.loc[20, "prior_avg_vnd"] == 31_250                         # #16-#19, three of them card tests
-    assert b.loc[20, "clean_prior_avg_vnd"] == 85_000                   # #16 only
+    assert b.loc[20, "clean_prior_median_vnd"] == 85_000                # #16 only
     assert b.loc[20, "n_clean_prior"] == 1                              # too little history to lean on
-    assert b.loc[20, "amount_vs_clean_prior_avg"] == 56.47
+    assert b.loc[20, "amount_vs_clean_prior_median"] == 56.5
+
+
+def _three_clean_rows_then_new_device(data_with):
+    """A customer with three clean rows of different sizes (100k, 200k, 900k): mean 400k,
+    median 200k. Their fourth row, on a new device at a new vendor, is 1.2M."""
+    rows = [f"{22 + i},Hoa,2020-09-0{1 + i} 10:00,{amt},Shop{i},10.7769,106.7009,118.69.35.9,AA:AA:AA:AA:AA:01"
+            for i, amt in enumerate([100_000, 200_000, 900_000])]
+    rows.append("25,Hoa,2020-09-05 10:00,1200000,Apple,10.7769,106.7009,118.69.35.9,AA:AA:AA:AA:AA:02")
+    return data_with(rows, ["Hoa,Ho Chi Minh City,AA:AA:AA:AA:AA:01,synthetic test customer"])
+
+
+def test_parts_1_and_2_report_the_same_clean_ratio(data_with):
+    df = build(_three_clean_rows_then_new_device(data_with))
+    part1 = df.set_index("transaction_id")
+    part2 = rule_b_replay(df).set_index("transaction_id")
+    assert part1.loc[25, "clean_prior_median_vnd"] == 200_000            # the median, not the 400k mean
+    assert part1.loc[25, "n_clean_prior"] == 3
+    pd.testing.assert_series_equal(part1["amount_vs_clean_prior_median"], part2["amount_vs_clean_prior_median"])
+    assert part2.loc[25, "amount_vs_clean_prior_median"] == 6.0
+    assert bool(part2.loc[25, "rule_b_clean"])                          # 6x the median > 3x (only 3x the mean)
