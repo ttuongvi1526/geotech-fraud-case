@@ -41,13 +41,13 @@ So A adds almost nothing as a manual queue.
 
 **Answer: deploy both, but not in the same way. In one line: B goes live in the review queue now; A runs in shadow and goes live only as a conditional step-up.** B goes to manual review: it fits within capacity at 36% precision. A stays out of the review queue: at 10% precision it would need 5× the review capacity, and its A-only flags are only 4.3–8.5% fraud. A runs in shadow and reaches customers later only as a narrow, conditional step-up (tier 4), once shadow data proves it.
 
-The tiers below show how this works. Neither a single shared queue nor mass card freezes. Each population gets the action its precision justifies (`rules.route_alert`):
+The tiers below show how this works. Neither a single shared queue nor mass card freezes. Each population gets the action its precision justifies (`rules.route_alert`). A row can match several populations. It then takes the **highest queue priority** among them (the lowest tier) and, separately, the **strongest action** among them (block, then hold, then review, then step-up). So #20, which is in B (tier 2) and is a card-test cash-out (block), is blocked and sits at tier-2 priority.
 
 | Tier | Population | Action | Uses review capacity? |
 |---|---|---|---|
-| 1 | Device on the known-bad list (§2.3), checked before everything else · A ∩ B | Known-bad device: block and review · A ∩ B: manual review, top of the queue | Yes, within B's 250 |
+| 1 | Device on the known-bad list (§2.3) · A ∩ B | Known-bad device: block and review · A ∩ B: manual review, top of the queue | Yes, within B's 250 |
 | 2 | IP range on the known-bad list, without a device match · rest of B | Manual review | Yes (≤ 250/day) |
-| 3 | Card-testing burst or cash-out (§2.2) · new-device drain (§2.4), once live | Burst: manual review, real-time hold at the early warning. Cash-out: block and review. Drain: hold and review. | Yes, the ~50 spare slots |
+| 3 | Pending known-bad entry (§2.3) · card-testing burst or cash-out (§2.2) · new-device drain (§2.4), once live | Pending entry: manual review. Burst: manual review, real-time hold at the early warning. Cash-out: block and review. Drain: hold and review. | Yes, the ~50 spare slots |
 | 4 | A **and** new device **and** (first purchase at vendor **or** amount ≥ 2× the median of the customer's *earlier* transactions), not in B | **Shadow first.** Targeted step-up (OTP or 3DS) only after go-live. Never a freeze. | No, automated |
 | 5 | A alone | Shadow log only | No |
 
@@ -62,11 +62,11 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 - Shadow data on tiers 4–5 measures the real A ∩ B overlap, so the tiers can be retuned with evidence.
 
 **Routing on the case data** (Rule A from the replay; tier 4 and the drain still in shadow; report section [7]):
-- #10 → tier 2: its IP 156.33.241.10 is in a range on the known-bad list, added on Sep 20 after Lan's dispute. It is the one case row the list would have caught, and it is fraud;
+- #10 → tier 3, manual review: its IP 156.33.241.10 is in 156.33.241.0/24, which is on the list only as *pending*, because it comes from Thao's Medium-confidence verdicts and not from a confirmed case. The confirmed entries catch nothing on the case data;
 - #2, #4 → tier 4 (*would* step-up: A + new device + first purchase at vendor). #2 is fraud, #4 is `can't tell`;
 - #13, #15 → tier 5, shadow log only. Minh's real trip (#13) is spared because it is on his usual device;
 - #17–19 → tier 3;
-- #20 → tier 2, and it is also a card-test cash-out;
+- #20 → tier 2 by Rule B, with the action of the card-test cash-out: **block and review**;
 - #4 and #6–10 would also be held by the drain signal in shadow (§2.4);
 - no transaction reaches tier 1, because A and B never fire together here and the ring's device is listed only after #20. A repeat charge from that device two days later goes straight to tier 1 (§2.3).
 - The tier-4 amount test uses only the median of *earlier* transactions, so routing never looks ahead.
@@ -77,7 +77,8 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 |---|---|---|
 | Tier-4 condition may be mis-set | Too loose and it becomes mass step-up. Too strict and A adds nothing. | Shadow first. Go live only on the measured criteria. Cap the volume. Re-check monthly. |
 | Medium charges on a thin history (Thao) | Every Thao fraud charge stays at or below 3× her single clean purchase, so B flags none of them, with or without a clean baseline (it would flag the undecided #6, #7, #9 instead). | A per-transaction ratio cannot see a drain of medium charges. The new-device drain signal (§2.4) sums new-device spend over 7 days and counts the new devices, with a minimum history before it trusts a customer's own baseline. It trips at #4. |
-| The ring comes back on a known device | A repeat charge from `A8:20…` at a vendor Lan already used, from a US IP with US GPS and no burst, passes A, B and card testing. | The known-bad list (§2.3), checked before every tier. |
+| The ring comes back on a known device | A repeat charge from `A8:20…` at a vendor Lan already used, from a US IP with US GPS and no burst, passes A, B and card testing. | The known-bad list (§2.3), routed with every other signal. |
+| The first matching tier used to set the action too | #20 matched B first, so a confirmed cash-out went to a review queue instead of being blocked. | Priority and action are chosen separately: the highest priority and the strongest action among all signals that fired. The report names every signal (section [7]). |
 | No VPN or travel context | A's false positives are mostly travellers. GPS may be IP-derived (Part 1: #6, repeated coordinates). | Collect travel notices and corporate VPN exit IPs. Classify IPs by type. Check how the location field is produced. |
 | Daily volume varies | 250 is an average. A fraud wave can push B past 300. | Rank B by amount × risk. Send overflow to step-up. Keep on-call reviewers. Alert when the queue exceeds 90%. |
 | B is an AND of fixed thresholds | Easy to evade by staying under 3× or buying from usual vendors. | Move toward an additive risk score. Review thresholds regularly. |
@@ -189,13 +190,16 @@ Rules A and B and card testing each judge a transaction by its own shape. None a
 | Entry | Stored as | Kept | Match routes to |
 |---|---|---|---|
 | Device | Exact id (`A8:20:66:58:8D:41`) | Until someone removes it: a device id is specific | **Tier 1**: block and review |
-| IP range | IPv4 /24 (156.33.241.0/24, 156.33.242.0/24) | 30 days, then it expires unless renewed: ranges are shared and get reassigned | **Tier 2**: manual review, because a range alone is weaker evidence than a device |
+| IP range | IPv4 /24 (156.33.242.0/24) | 30 days, then it expires unless renewed: ranges are shared and get reassigned | **Tier 2**: manual review, because a range alone is weaker evidence than a device |
+| Pending entry | Same forms, status `pending` (156.33.241.0/24) | As above | **Tier 3**: manual review. It is not a known-bad hit until its case is confirmed |
 
-Each entry records the case it came from, the date it was added and its review date. The seed comes from the Part 1 fraud verdicts. I assume the entries were added on Sep 20, the day after Lan's dispute (the brief gives no confirmation date), and a match counts only while the entry is active at the transaction time, so the replay never uses hindsight. On the case data it catches #10 (Sep 25, 156.33.241.10). With the row above, the detection report routes it to tier 1 (`test_known_bad.py`).
+The list is a data file, `data/lookups/known_bad.csv`, like the other lookups: one row per entry with its status, source case, the customers in that case, the date added and the review date. An analyst maintains it without changing code.
+
+**Seed.** Only #20 is a confirmed case (Lan disputed it), so only its device `A8:20…` and its range 156.33.242.0/24 are confirmed entries. 156.33.241.0/24 comes from Thao's #2, #5 and #10, which are fraud verdicts at Medium confidence with no dispute, so it is seeded as `pending`. I assume the entries were added on Sep 20, the day after Lan's dispute (the brief gives no confirmation date), and a match counts only while the entry is active at the transaction time, so the replay never uses hindsight. On the case data the confirmed entries catch **nothing**; the pending range catches #10 (Sep 25), which goes to review. With the repeat row above, the report routes it to tier 1 (`test_known_bad.py`).
 
 **Maintenance:**
-1. An analyst adds an entry when a case is confirmed as fraud.
-2. Before adding a range, search every customer for it (`range_customers`). A range seen on 5 or more customers outside the case is noise, not the ring's fingerprint (`range_is_noise`). This is the same search that decides #3, #5 and #10 in Part 1.
+1. An analyst adds an entry when a case is confirmed as fraud, or as `pending` while it is investigated, and promotes it once confirmed.
+2. Before adding a range, search every customer for it (`range_customers`). A range seen on 5 or more customers outside the case is noise, not the ring's fingerprint (`range_is_noise`). This is the same search that decides #3, #5 and #10 in Part 1. The check also runs every time the list is loaded (`load_known_bad`): a range that fails it is refused and listed as REFUSED in report section [6].
 3. Each week, count the matches per entry and the share later confirmed as fraud (`effectiveness`, report section [6]). Remove an entry whose matches are mostly honest customers.
 
 ## 2.4 New-device drain (`drain.py`)
@@ -224,7 +228,8 @@ The brief gives counts only, so money per flag can be measured only on the case 
 | Rule B | 1 | 1 | 0 | 0 | 4.8M | 4.80M |
 | Card testing | 4 | 4 | 0 | 0 | 4.84M | 1.21M |
 | Drain (shadow) | 6 | 2 | 4 | 0 | 4.5M | 0.75M |
-| Known-bad list | 1 | 1 | 0 | 0 | 2.5M | 2.50M |
+| Known-bad list (confirmed) | 0 | 0 | 0 | 0 | 0 | – |
+| Known-bad list (pending) | 1 | 1 | 0 | 0 | 2.5M | 2.50M |
 | Review queue (tiers 1–3) | 5 | 5 | 0 | 0 | 7.34M | 1.47M |
 
 The fraud verdicts total 17.34M. Two signals also **prevent** later loss in real time, which the table does not count: the card-testing warning at #19 comes before the 4.8M #20, and a drain hold at #4 comes before 19.2M of later charges. With 21 rows these figures show how to compare, not a measured precision. In production the same table, per day and per reviewer slot, decides where the ~50 spare slots go.
@@ -233,7 +238,7 @@ The fraud verdicts total 17.34M. Two signals also **prevent** later loss in real
 
 - Rule figures are stable daily averages, and their fraud counts are report-based.
 - For the Rule B replay, "average" means the mean of the customer's prior transactions in this dataset (no pre-September history), as the brief defines the rule, and "new device" means not the usual device. The **clean baseline** has one definition, used by Part 1 screening, the Rule B check and the drain signal: the **median** of earlier rows on the usual device, in the home city, with no data issue (`evidence.analysis.add_amount_baseline`). A median moves less than a mean when one large fraud row slips in. It never uses the screening result, so it does not look ahead.
-- The known-bad entries are assumed to be added on Sep 20, the day after Lan's dispute.
+- The known-bad entries are assumed to be added on Sep 20, the day after Lan's dispute. Only #20 counts as a confirmed case.
 - The drain signal's population default (1M VND) is an assumption.
 - Step-up (OTP or 3DS) is available and cheap for tier-4 transactions.
 - For the Rule A replay, "IP country" is the registry country of the IP block (RDAP snapshot of 2026-12-05, i.e. today's holder, which may differ from 2020), and "GPS country" is the country of the nearest reference place. Both lookups are CSV files in `data/lookups/` behind the interfaces in `evidence/lookups.py`. A production geolocation service would be more precise, especially for CDN and VPN exits.
