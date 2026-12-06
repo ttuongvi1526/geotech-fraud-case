@@ -10,6 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 from fraudcase.detection.card_testing import STAGE_CASHOUT, card_testing_alerts, find_bursts
+from fraudcase.detection.known_bad import SEED, add_known_bad, effectiveness
 from fraudcase.evidence.analysis import REPO, build, coverage_lines, tid
 from fraudcase.detection.rule_metrics import summary_lines
 from fraudcase.detection.rules import route_alert, rule_a_replay, rule_b_replay
@@ -24,10 +25,12 @@ def detection_table(df: pd.DataFrame) -> pd.DataFrame:
                            "prior_median_vnd", "amount_vs_prior_median", "rule_b",
                            "rule_b_clean"]]
     a = rule_a_replay(df)[["rule_a", "rule_a_note"]]
-    out = card_testing_alerts(df).join(b).join(a)
+    kb = add_known_bad(df)[["known_bad", "known_bad_reason"]]
+    out = card_testing_alerts(df).join(b).join(a).join(kb)
     routes = [
         route_alert(None if pd.isna(r.rule_a) else bool(r.rule_a), r.rule_b, r.card_test_stage,
-                    not r.is_usual_device, r.first_at_vendor, r.amount_vs_prior_median)
+                    not r.is_usual_device, r.first_at_vendor, r.amount_vs_prior_median,
+                    known_bad=r.known_bad)
         for r in out.itertuples()
     ]
     out["tier"] = pd.array([x.tier for x in routes], dtype="Int64")
@@ -71,12 +74,23 @@ def report(df: pd.DataFrame) -> str:
             lines.append(f"     cash-out      #{tid(r.transaction_id)} {r.time:%m-%d %H:%M} {r.amount_vnd:,.0f} VND"
                          f" ({gap:.0f} min after warning) -> block and review")
 
-    lines += ["", "[5] Routing on the case data (Rule A from the replay above; tier 4 stays in shadow)"]
+    lines += ["", "[5] Known-bad list (devices and IP /24 ranges from confirmed fraud; checked before every tier)"]
+    for e in SEED:
+        until = "until removed" if e.review_by is None else f"review by {e.review_by}"
+        lines.append(f"  {e.kind:<8} {e.value:<18} from {e.source_case}; added {e.added}, {until}")
+    for r in t[t["known_bad"] != ""].itertuples():
+        lines.append(f"  match #{tid(r.transaction_id):<3} {r.customer:<5} {r.time:%m-%d %H:%M} -> {r.known_bad_reason}")
+    lines.append("  weekly check, matches per entry against the Part 1 verdicts:")
+    for x in effectiveness(df).itertuples():
+        lines.append(f"    {x.value:<18} {x.matches} match(es): {x.fraud} fraud, {x.cant_tell} can't tell,"
+                     f" {x.legit} legit, {x.unlabelled} not judged")
+
+    lines += ["", "[6] Routing on the case data (Rule A from the replay above; tier 4 stays in shadow)"]
     for r in t[t["tier"].notna()].itertuples():
         also = f"  (also card-test {r.card_test_stage})" if r.card_test_stage and r.tier != 3 else ""
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} tier {r.tier}: {r.tier_action}{also}")
 
-    lines += ["", "[6] Lookup coverage (Rule A needs both an IP country and a GPS country)"]
+    lines += ["", "[7] Lookup coverage (Rule A needs both an IP country and a GPS country)"]
     lines += ["  " + x for x in coverage_lines(df)]
     return "\n".join(lines)
 

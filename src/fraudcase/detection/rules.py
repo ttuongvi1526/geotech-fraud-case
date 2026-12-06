@@ -1,8 +1,10 @@
 """Rule B replay on transaction data, and routing of alerts into review tiers.
 
 Tiers (highest priority first):
-  1  A and B                       -> manual review, top of queue
-  2  B                             -> manual review
+  1  known-bad device              -> block and review (checked before everything else)
+     A and B                       -> manual review, top of queue
+  2  known-bad IP range alone      -> manual review
+     B                             -> manual review
   3  card-testing burst            -> manual review; real-time hold at early warning
      card-testing cash-out         -> block and review
   4  A + new device + (first purchase at vendor or amount >= 2x the median of the
@@ -88,8 +90,14 @@ class Route:
 
 
 def route_alert(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_device: bool,
-                first_at_vendor: bool, amount_vs_median: float, tier4_live: bool = False) -> Route:
-    """Map one transaction's flags to a tier. rule_a=None means Rule A could not be evaluated."""
+                first_at_vendor: bool, amount_vs_median: float, tier4_live: bool = False,
+                known_bad: str = "") -> Route:
+    """Map one transaction's flags to a tier. rule_a=None means Rule A could not be evaluated.
+    known_bad is 'device', 'ip_range' or '' (detection.known_bad); it is checked first."""
+    if known_bad == "device":
+        return Route(1, "block and review (known-bad device)")
+    if known_bad == "ip_range":
+        return Route(2, "manual review (known-bad IP range)")
     a = bool(rule_a)
     if a and rule_b:
         return Route(1, "manual review (priority)")

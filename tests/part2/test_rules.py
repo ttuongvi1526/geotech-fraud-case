@@ -56,7 +56,8 @@ def test_rule_a_replay_on_case_data():
 def test_routing_on_case_data_spares_the_traveller():
     from fraudcase.detection.report import detection_table
     t = detection_table(build(REPO / "data")).set_index("transaction_id")["tier"]
-    assert sorted(t[t == 4].index) == [2, 4, 10]                        # A + new device + anomaly
+    assert sorted(t[t == 4].index) == [2, 4]                            # A + new device + anomaly
+    assert t.loc[10] == 2                                               # known-bad range wins over tier 4
     assert sorted(t[t == 5].index) == [13, 15]                          # Minh, usual device: shadow log only
 
 
