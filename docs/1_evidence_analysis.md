@@ -31,7 +31,13 @@ Numbers come from `python -m fraudcase.evidence` (full table: `output/evidence_f
 | 103.252.200.14 | Minh #12, #13 | MyRepublic, Singapore | A consumer ISP, not a corporate network. It stays the same in Tokyo, which fits a personal VPN or home-router tunnel. "Company VPN" is not confirmed by the data. |
 | 118.69.x · 113.161.x · 14.162.x | home rows | FPT, VNPT (Vietnam) | Home ISPs, consistent with the legit rows |
 
-**What this changes.** No verdict changes. The cluster rests on the shared **device IDs** (`A8:20…`, `BC:3D…`) and the alternation between accounts, which do not depend on where the IP or GPS says the session was. What weakens is everything that reads the location as real: "Washington", its local time (§1.3), and the IP-vs-GPS comparison. I treat those as properties of the attacker's tooling, not facts about where they were.
+**What this changes.** No verdict changes, but not every fraud verdict rests on the same thing:
+- **#2, #8 and #17–20** rest on device `A8:20…` and the alternation between accounts. They do not depend on the IP or GPS values.
+- **#3, #5 and #10** reach the ring **only through the Senate range** 156.33.241.x. #5 and #10 share it with #2 (which carries `A8:20…`); #3 joins only through device `BC:3D…`, which appears on no account but Thao's (#3, #10). #5's device is a one-off UUID.
+
+So the range has to carry weight, and the argument is this: if the values are fabricated, the range says nothing about *where* the operator was, but a fabricated value that repeats across sessions still marks **one operator's tooling**. Shoppers do not emit US Senate addresses by chance, and the same /24 sits on #2, a row on the ring's own device. I keep the link, but as line A *through an IP range only*, which my confidence rule caps at **Medium** (§1.4). §1.4 also says what happens if the range is set aside.
+
+What weakens is everything that reads the location as real: "Washington", its local time (§1.3), and the IP-vs-GPS comparison. I treat those as properties of the attacker's tooling, not facts about where they were.
 
 Two system limitations:
 - **MAC and UUID** device IDs are mixed, so "new device" is weak evidence on its own.
@@ -74,7 +80,7 @@ A8:20:66:58:8D:41            2  Thao,Lan               6 2,8,17,18,19,20 2020-09
 173.166.164.121            2 Thao,Minh            4,15
 ```
 
-These define the **attack cluster**: Thao #2, #3, #5, #8, #10 and Lan #17–20. On Sep 19 device `A8:20…` alternated between accounts (Lan 20:31, 20:33, 20:36 → Thao 20:42 → Lan 20:50), 11.5 m apart. That is one operator working two accounts.
+These define the **attack cluster**: Thao #2, #3, #5, #8, #10 and Lan #17–20 (#3, #5 and #10 only through the 156.33.241.x range, §1.2). On Sep 19 device `A8:20…` alternated between accounts (Lan 20:31, 20:33, 20:36 → Thao 20:42 → Lan 20:50), 11.5 m apart. That is one operator working two accounts.
 
 **Place and local time are context only** ([Appendix 1B](1_appendix.md#appendix-1b--place-and-local-time-estimates-context-not-evidence)). Coordinates are matched to a small hand-built list of reference places, and GMT+7 is converted to that place's legal time zone. Two things they make clear:
 - *If* the Washington location were real, the session (#8, #17–20) took place on a Saturday around **09:30 local time**, not in the evening. That location is the White House (§1.2) and probably fake, so this reading is conditional.
@@ -105,9 +111,11 @@ They are not used to decide any verdict. The location field's source is unknown 
 
 | Verdict | Rows |
 |---|---|
-| fraud (9) | #2, 3, 5, 8, 10, 17, 18, 19, 20 |
+| fraud (9) | #2, 8, 17, 18, 19, 20 (High, device `A8:20…`) · #3, 5, 10 (Medium, IP range only) |
 | can't tell (5) | #4, 6 (no direct cluster link; Thao's complaint is general) · #7, 9 (decisive field is an ERROR) · #15 (IP shared with #4) |
 | legit (7) | #1, 11, 12, 13, 14, 16, 21 |
+
+**If the 156.33.x range is set aside** (for example, if a GeoTech-wide search finds it on many unrelated customers), #5 loses its only link and drops to `can't tell`. #3 and #10 would rest on a device seen only on Thao's account, their distance from home and her general complaint, with no tie to Lan's case; by the rules above they also drop to `can't tell`. #2, #8 and #17–20 do not move. That search is therefore the first check on the cluster (Appendix 1C).
 
 Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but **disputed only 4.8M**: the card tests #17–19 were not reported.
 
@@ -123,7 +131,7 @@ The first question to Thao is therefore not "which ones are fraud" but "which de
 | Link | Strength | Why |
 |---|---|---|
 | Thao ↔ Lan through device `A8:20…`, used in alternation within 19 min | **Strong** | A shared device ID between strangers is rare, and the timing shows one operator. The IP range confirms it but is not counted twice. |
-| Thao #4 ↔ Minh #15 through IP 173.166.164.121 | **Weak** | A single match, and public IPs are widely shared. It is still unexplained: this is not Minh's observed VPN IP (103.252.200.14). |
+| Thao #4 ↔ Minh #15 through IP 173.166.164.121 | **Weak** | A single match, and public IPs are widely shared. It is unexplained: it is not the VPN IP seen on Minh's trip (103.252.200.14), but a US business address at 23:50 while his GPS is at home fits his **company VPN exit** at least as well. Unknown until GeoTech has the egress list. If it is the company VPN, #15 moves toward legit and #4 means the ring used that company's network, which is a different lead. |
 | Same month | None | Selection effect: these customers were pulled because they were flagged. |
 
 **Thao and Lan were hit by the same operator. Minh is linked by one unresolved IP.**
@@ -150,7 +158,8 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 - A `transaction_id` that appears more than once is an ERROR on every copy.
 - "Previous transaction" for distance and speed means the customer's previous transaction **with a valid location**. A row whose location is an ERROR (#7) gets no distance or speed, and the next row (#8) is compared with the last valid one (#6), so an invalid value never enters the distance maths.
 - Speed bands: ≤150 km/h plausible on the ground, ≤1,000 km/h plausible by air, above that impossible. These apply to the straight-line lower bound.
-- Amount flag: ≥3× the customer's median. The median is itself distorted by fraud rows.
+- Amount flag: ≥3× the median of the customer's **earlier clean-profile** transactions (usual device, home city, no data issue), plus "largest amount so far". Both use only the past, so screening never looks ahead and matches the clean baseline of Parts 2–3 (#20: 56.5×). The history is thin (n = 1 for Thao and Lan), so the report prints n with every ratio.
+- The IP registry (9 blocks), the reference places (8) and the known default coordinates (the White House only) are hand-built for these 21 rows. A new IP or place comes back `unknown` with the reason, never a guess, and both reports print a coverage section. Production would use an IP-intelligence feed (holder, type, VPN / hosting flags, historical records) and a geolocation / reverse-geocoding service.
 - IP range: /24, because a /16 is too broad.
 - Device IDs are trimmed and upper-cased.
 - IP holders come from an RDAP registry snapshot (2026-12-05) stored in the code. They are current holders, not necessarily the holders in September 2020; a historical WHOIS source would be needed to confirm them. The registry country is where the block is registered, a coarse proxy for location: a CDN or VPN exit is used far from where it is registered. No commercial IP geolocation is used.
