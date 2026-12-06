@@ -7,6 +7,8 @@ Tiers (highest priority first):
      B                             -> manual review
   3  card-testing burst            -> manual review; real-time hold at early warning
      card-testing cash-out         -> block and review
+     new-device drain (drain.py)   -> hold and review, once drain_live; shadow until then
+                                      (in shadow it does not change the row's tier)
   4  A + new device + (first purchase at vendor or amount >= 2x the median of the
      customer's earlier transactions), not B
                                    -> shadow until it passes TIER4 go-live criteria,
@@ -91,7 +93,7 @@ class Route:
 
 def route_alert(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_device: bool,
                 first_at_vendor: bool, amount_vs_median: float, tier4_live: bool = False,
-                known_bad: str = "") -> Route:
+                known_bad: str = "", drain: bool = False, drain_live: bool = False) -> Route:
     """Map one transaction's flags to a tier. rule_a=None means Rule A could not be evaluated.
     known_bad is 'device', 'ip_range' or '' (detection.known_bad); it is checked first."""
     if known_bad == "device":
@@ -107,6 +109,8 @@ def route_alert(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_dev
         return Route(3, "block and review (card-test cash-out)")
     if card_test_stage:
         return Route(3, "manual review; hold further charges")
+    if drain and drain_live:
+        return Route(3, "hold and review (new-device drain)")
     if a and new_device and (first_at_vendor or amount_vs_median >= TIER4_AMOUNT_VS_MEDIAN):
         return Route(4, "step-up (OTP/3DS)" if tier4_live else "shadow: would step-up")
     if a:

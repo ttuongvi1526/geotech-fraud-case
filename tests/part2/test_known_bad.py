@@ -32,7 +32,7 @@ def test_range_alone_routes_to_tier_2(data_with):
 
 def test_report_shows_the_match(data_with):
     text = report(build(data_with([REPEAT_ROW])))
-    assert "[5] Known-bad list" in text
+    assert "[6] Known-bad list" in text
     assert "match #22  Lan" in text and "known-bad device A8:20:66:58:8D:41" in text
     assert "#22  Lan   tier 1: block and review (known-bad device)" in text
 

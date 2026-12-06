@@ -303,7 +303,7 @@ def test_reports_state_lookup_coverage(tmp_path):
     assert "#22 1.46.10.20" in text and "geolocation" in text
     det = detection_report(df)
     assert "#22  Minh  IP ?  (-                          ) GPS ?  -> n/a (IP not in snapshot;" in det
-    assert "[7] Lookup coverage" in det
+    assert "[9] Lookup coverage" in det
 
 
 def test_ip_holder_does_not_affect_screening(features):
