@@ -1,0 +1,18 @@
+{
+  "txn_id": 4,
+  "expect": "pass",
+  "label": "The summary #4 should get (Part 1: can't tell): one line only (a new device, far from home), no link and no pattern, so it goes to a human with the reason and the evidence it has.",
+  "reason": "fewer than two grounded lines",
+  "claims": [
+    {"id": "h1", "kind": "verdict", "text": "needs_human", "value": "needs_human"},
+    {"id": "h2", "kind": "confidence", "text": "n/a", "value": "n/a"},
+    {"id": "h3", "kind": "evidence", "type": "value", "text": "new device D0:77:14:9C:77:24, not Thao's usual device (F4:5C:89:A3:03:A7)", "field": "get_transaction_context.is_usual_device", "value": false, "call_id": 1},
+    {"id": "h4", "kind": "evidence", "type": "entity_link", "text": "device D0:77:14:9C:77:24 seen on 1 account only (Thao #4)", "field": "lookup_entity_links.n_accounts", "value": 1, "call_id": 3},
+    {"id": "h5", "kind": "context", "type": "value", "text": "GPS places it in Vinnytsia region, UA, 7866.4 km from #3 at 79.7 km/h", "field": "geo_time.place", "value": "Vinnytsia region, UA", "call_id": 2},
+    {"id": "h6", "kind": "context", "type": "value", "text": "IP 173.166.164.121 holder today: Comcast (business customer), registered in US; snapshot 2026-12-05, years after the transaction", "field": "ip_intel.holder", "value": "Comcast (business customer)", "call_id": 4},
+    {"id": "h7", "kind": "context", "type": "value", "text": "the new-device drain signal trips (shadow signal, precision not yet measured)", "field": "detect_patterns.drain.flag", "value": true, "call_id": 5},
+    {"id": "h8", "kind": "action", "text": "hand to an analyst", "value": "hand_off"}
+  ],
+  "related_transactions": [3],
+  "not_verified": ["which devices Thao owns", "whether Thao's general complaint covers #4"]
+}

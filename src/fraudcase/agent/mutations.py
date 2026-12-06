@@ -1,10 +1,13 @@
 """Mutation test of the grounding check: change a passing summary one thing at a time.
 
-Each mutation of the grounded #20 summary changes a single element: a number, an IP, a
+Most mutations change the grounded #20 summary in a single element: a number, an IP, a
 device id, a transaction number, a time or time zone, an absolute word, a type word, an extra
-sentence, the cited call, the value, the confidence, the verdict or an action. Every mutation
-must be rejected. The table says which check caught each one, so a kind of error that gets
-through shows up at once.
+sentence, the cited call, the value, the confidence, the verdict, an action, or a line that
+addresses a routing signal. The verdict flips also run on the grounded #21 and #13 (legit)
+summaries. A verdict flip changes the verdict together with what must change with it for
+checks 6 and 7 to pass (the confidence, the allowed actions), so only the verdict's link to
+the evidence is left for check 9 to catch. Every mutation must be rejected. The table says
+which check caught each one, so a kind of error that gets through shows up at once.
 
     python -m fraudcase.agent --mutations
 """
@@ -13,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from fraudcase.agent.claims import Summary, load_summary
+from fraudcase.agent.claims import Claim, Summary, load_summary
 from fraudcase.agent.grounding import check_summary
 from fraudcase.agent.tools import CaseTools, first_pass
 
@@ -31,7 +34,21 @@ def _text(s: Summary, cid: str, old: str, new: str) -> Summary:
     return _claim(s, cid, text=c.text.replace(old, new, 1))
 
 
-# (kind, description, mutation)
+def _flip(s: Summary, verdict: str, confidence: str, actions: list[str], reason: str = "") -> Summary:
+    """Change the verdict, its confidence and its actions together (a verdict flip)."""
+    head = [replace(c, text=verdict, value=verdict) if c.kind == "verdict" else
+            replace(c, text=confidence, value=confidence) if c.kind == "confidence" else c
+            for c in s.claims if c.kind != "action"]
+    acts = [Claim(f"m{i}", "action", a, a) for i, a in enumerate(actions, 1)]
+    return replace(s, claims=head + acts, reason=reason)
+
+
+def _drop(s: Summary, *ids: str) -> Summary:
+    return replace(s, claims=[c for c in s.claims if c.id not in ids])
+
+
+# (kind, description, mutation); a description starting with "#21:" or "#13:" runs on that
+# case's grounded summary, every other one on BASE.
 MUTATIONS: list[tuple[str, str, Callable[[Summary], Summary]]] = [
     ("number in text", "g3 '2 accounts' -> '3 accounts'", lambda s: _text(s, "g3", "2 accounts", "3 accounts")),
     ("number in text", "g5 '14 min' -> '41 min'", lambda s: _text(s, "g5", "14 min", "41 min")),
@@ -70,11 +87,33 @@ MUTATIONS: list[tuple[str, str, Callable[[Summary], Summary]]] = [
     ("confidence", "g2 high -> 98%", lambda s: _claim(s, "g2", value="98%")),
     ("confidence", "g2 high -> very high", lambda s: _claim(s, "g2", value="very high")),
     ("verdict", "g1 fraud -> likely fraud", lambda s: _claim(s, "g1", value="likely fraud")),
+    ("verdict flip", "fraud -> legit (medium, contact_customer)",
+     lambda s: _flip(s, "legit", "medium", ["contact_customer"])),
+    ("verdict flip", "fraud -> legit (high, contact_customer)",
+     lambda s: _flip(s, "legit", "high", ["contact_customer"])),
+    ("verdict flip", "fraud -> needs_human (n/a, hand_off), no reason",
+     lambda s: _flip(s, "needs_human", "n/a", ["hand_off"])),
+    ("verdict flip", "fraud -> needs_human, reason not on the list",
+     lambda s: _flip(s, "needs_human", "n/a", ["hand_off"], reason="looks odd")),
+    ("verdict flip", "#21: legit -> fraud (high, contact_customer)",
+     lambda s: _flip(s, "fraud", "high", ["contact_customer"])),
+    ("verdict flip", "#21: legit -> fraud (medium, block_device)",
+     lambda s: _flip(s, "fraud", "medium", ["block_device"])),
+    ("verdict flip", "#13: legit -> fraud (medium, contact_customer)",
+     lambda s: _flip(s, "fraud", "medium", ["contact_customer"])),
     ("action", "g15 -> close_account", lambda s: _claim(s, "g15", value="close_account")),
     ("action", "g16 -> freeze_account", lambda s: _claim(s, "g16", value="freeze_account")),
     ("completeness", "no not_verified list", lambda s: replace(s, not_verified=[])),
-    ("completeness", "drop the linked-accounts line g3", lambda s: replace(s, claims=[c for c in s.claims if c.id != "g3"])),
+    ("completeness", "drop the linked-accounts line g3", lambda s: _drop(s, "g3")),
+    ("routing signal", "drop the Rule B line g7 (amount vs median)", lambda s: _drop(s, "g7")),
+    ("routing signal", "drop the card-test lines g4, g5", lambda s: _drop(s, "g4", "g5")),
 ]
+
+BASES = {"#21:": "summary_21_grounded", "#13:": "summary_13_grounded"}
+
+
+def base_of(description: str) -> str:
+    return next((name for tag, name in BASES.items() if description.startswith(tag)), BASE)
 
 
 @dataclass(frozen=True)
@@ -87,10 +126,10 @@ class MutationResult:
 
 
 def run_mutations(tools: CaseTools) -> list[MutationResult]:
-    base = load_summary(BASE)
+    bases = {name: load_summary(name) for name in {BASE, *BASES.values()}}
     out = []
     for kind, desc, mutate in MUTATIONS:
-        s = mutate(base)
+        s = mutate(bases[base_of(desc)])
         tools.calls = []
         rep = check_summary(s, first_pass(tools, s.txn_id))
         checks = sorted({n for r in rep.failing for n in r.failed} | set(rep.summary_failed))
@@ -100,7 +139,8 @@ def run_mutations(tools: CaseTools) -> list[MutationResult]:
 
 
 def mutation_lines(results: list[MutationResult]) -> list[str]:
-    lines = [f"Mutation test of the grounding check on {BASE}: every change must be rejected", "",
+    lines = [f"Mutation test of the grounding check on {BASE} (and {', '.join(BASES.values())} where"
+             " the change says #21 or #13): every change must be rejected", "",
              f"  {'':<4} {'kind':<15} {'change':<52} {'checks':<7} first reason"]
     for r in results:
         lines.append(f"  {'ok ' if r.caught else 'MISS'} {r.kind:<15} {r.description:<52}"

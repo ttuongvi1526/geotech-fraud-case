@@ -1,8 +1,12 @@
+from dataclasses import replace
+
 import pytest
 
 from fraudcase.agent.__main__ import regression, run
 from fraudcase.agent.claims import Claim, Summary, load_summary
-from fraudcase.agent.grounding import _MISSING, CONTEXT, FAIL, PASS, check_summary, get_path, render
+from fraudcase.agent.grounding import (_MISSING, CONTEXT, FAIL, PASS, check_summary, get_path, lines_shown,
+                                       render, signal_fields)
+from fraudcase.agent.handoff import HANDOFF_REASONS
 from fraudcase.agent.handoff import precheck
 from fraudcase.agent.regression import cases, evaluate
 from fraudcase.agent.tools import CaseTools, first_pass
@@ -68,7 +72,8 @@ def test_original_20_summary_fails_exactly_the_eight_rejected_claims(tools):
     status = {r.claim.id: r.status for r in rep.claims}
     assert status["c3"] == CONTEXT                       # Washington: only as "the record says"
     assert status["c1"] == status["c10"] == PASS          # verdict, and blocking the device
-    assert rep.summary_failed == [8]                      # card tests, Thao link, DQ flags missing
+    assert rep.summary_failed == [8, 9]                   # card tests, Thao link, DQ flags missing;
+    # and "fraud" is right, but none of its passing claims is line A or D (check 9)
     assert not rep.passed
 
 
@@ -174,11 +179,11 @@ def test_new_row_runs_end_to_end(data_with):
 
 def test_cli_output(tools):
     text = run(20, REPO / "data", None)
-    assert "Result: 8 of 11 claims fail, 1 moved to context, summary checks [8] fail" in text
+    assert "Result: 8 of 11 claims fail, 1 moved to context, summary checks [8, 9] fail" in text
     assert "[4] Rendered" in run(20, REPO / "data", "grounded")
     text = regression(REPO / "data")
     assert "Pre-check:       21/21 cases behave as expected" in text
-    assert "Grounding check: 6/6 summaries behave as expected (4 transactions have claims fixtures)" in text
+    assert "Grounding check: 8/8 summaries behave as expected (4 transactions have claims fixtures)" in text
     assert "[4] Rendered" in run(21, REPO / "data", None)            # the #21 fixture is picked up
 
 
@@ -255,5 +260,89 @@ def test_wrong_summary_for_a_cant_tell_row_is_rejected(tools):
 def test_every_fixture_behaves_as_it_says(tools):
     from fraudcase.agent.regression import grounding_cases
     res = grounding_cases(tools)
-    assert len(res) == 6 and all(r.ok for r in res), [(r.name, r.problems) for r in res if not r.ok]
+    assert len(res) == 8 and all(r.ok for r in res), [(r.name, r.problems) for r in res if not r.ok]
     assert {r.name: r.expect for r in res}["summary_20_original"] == "reject"
+
+
+# ---------------------------------------------------------------- check 9: verdict consistency
+
+def test_true_claims_under_the_wrong_verdict_are_rejected_by_check_9(tools):
+    """The review's probe: #20 with every grounded claim, but verdict legit. Checks 1-8 pass."""
+    s = load_summary("summary_20_wrong_verdict")
+    rep = check_summary(s, _calls(tools, 20))
+    assert not rep.failing and rep.summary_failed == [9]
+    assert any("cannot be legit" in n for n in rep.summary_notes)
+    assert any("usual device" in n for n in rep.summary_notes)
+
+
+def test_what_the_tools_show_for_20_4_and_10(tools):
+    support, shadow = lines_shown(_calls(tools, 20))
+    assert set(support) == {"A", "D"} and not shadow
+    support, shadow = lines_shown(_calls(tools, 4))
+    assert not support and set(shadow) == {"drain"}            # the drain only stops a legit verdict
+    support, shadow = lines_shown(_calls(tools, 10))
+    assert not support and set(shadow) == {"pending known-bad", "drain"}
+
+
+def test_fraud_cannot_rest_on_the_drain_or_on_profile_lines(tools):
+    s = load_summary("summary_4_handoff")
+    flipped = replace(s, reason="", claims=[
+        replace(c, text="fraud", value="fraud") if c.kind == "verdict" else
+        replace(c, text="medium", value="medium") if c.kind == "confidence" else
+        replace(c, kind="evidence") if c.id == "h7" else
+        replace(c, text="block the device", value="block_device") if c.kind == "action" else c
+        for c in s.claims])
+    rep = check_summary(flipped, _calls(tools, 4))
+    assert not rep.failing and rep.summary_failed == [9]
+    assert any("the tools show neither" in n for n in rep.summary_notes)
+
+
+def test_a_fraud_verdict_with_a_cited_link_or_pattern_passes_check_9(tools):
+    rep = check_summary(load_summary("summary_20_grounded"), _calls(tools, 20))
+    assert rep.passed and 9 not in rep.summary_failed
+
+
+def test_needs_human_needs_a_reason_from_the_list(tools):
+    s = load_summary("summary_4_handoff")
+    rep = check_summary(s, _calls(tools, 4))
+    assert rep.passed and "reason (needs_human): fewer than two grounded lines" in render(s, rep)
+    assert check_summary(replace(s, reason=""), _calls(tools, 4)).summary_failed == [6]
+    assert check_summary(replace(s, reason="seems odd"), _calls(tools, 4)).summary_failed == [6]
+    case = next(c for c in cases() if c.txn_id == 4)
+    assert evaluate(s, rep, case) == []
+
+
+def test_every_precheck_reason_is_an_allowed_handoff_reason():
+    from fraudcase.agent.regression import PRECHECK_HANDOFFS
+    assert set(PRECHECK_HANDOFFS.values()) <= set(HANDOFF_REASONS)
+    assert "customer's usual device is in the fraud cluster" in HANDOFF_REASONS
+
+
+# ---------------------------------------------------------------- check 8: routing signals
+
+@pytest.mark.parametrize("signal,field", [
+    ("card-test cash-out", "detect_patterns.card_test"),
+    ("Rule B", "get_transaction_context.history"),
+    ("Rule A and B", "ip_intel."),
+    ("pending known-bad IP range", "detect_patterns.known_bad"),
+    ("tier 4 (shadow)", "geo_time.country"),
+    ("something new", "detect_patterns.routing"),
+])
+def test_signal_fields(signal, field):
+    assert field in signal_fields(signal)
+
+
+def test_every_routing_signal_must_be_addressed(tools):
+    s = load_summary("summary_20_grounded")
+    no_rule_b = replace(s, claims=[c for c in s.claims if c.id != "g7"])
+    rep = check_summary(no_rule_b, _calls(tools, 20))
+    assert rep.summary_failed == [8] and "routing signal 'Rule B'" in rep.summary_notes[0]
+    # saying it was not verified is enough: the gap is visible to the analyst
+    said = replace(no_rule_b, not_verified=no_rule_b.not_verified + ["Rule B: the amount baseline (thin history)"])
+    assert check_summary(said, _calls(tools, 20)).passed
+    # so is citing the routing result itself
+    routing = Claim("r", "context", "routing signals: card-test cash-out, Rule B", ["card-test cash-out", "Rule B"],
+                    "detect_patterns.routing.signals", 5, "value")
+    rep = check_summary(replace(no_rule_b, claims=no_rule_b.claims + [routing]), _calls(tools, 20))
+    assert rep.passed
+    assert "signals that fired: card-test cash-out, Rule B" in render(replace(no_rule_b, claims=no_rule_b.claims + [routing]), rep)
