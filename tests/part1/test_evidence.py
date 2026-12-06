@@ -74,7 +74,50 @@ def test_txn21_is_screened_out_only_by_the_speed_pair(features):
     r = features.loc[21]
     assert r["screening_status"] == "needs_investigation"
     assert r["is_usual_device"] and r["in_home_city"]
-    assert r["screening_reasons"] == "impossible travel vs #20 (1,169 km/h)"
+    assert r["screening_reasons"] == ("location inconsistency vs #20 (1,169 km/h; location WARNING on #20),"
+                                      " not proof of travel")
+
+
+@pytest.mark.parametrize("txn,side", [(3, "#3"), (9, "#8"), (21, "#20")])
+def test_speed_reason_names_the_warning_side_like_section_2(features, txn, side):
+    reasons = features.loc[txn, "screening_reasons"]
+    assert f"location WARNING on {side}" in reasons and "impossible travel" not in reasons
+
+
+def test_speed_reason_without_a_warning_still_says_impossible_travel(tmp_path):
+    d = _copy_with(tmp_path, ["22,Lan,2020-09-20 10:15,55000,Pret,51.5074,-0.1278,14.162.5.77,D8:BB:2C:71:0E:5A"])
+    reasons = build(d).set_index("transaction_id").loc[22, "screening_reasons"]
+    assert "impossible travel vs #21" in reasons and "WARNING" not in reasons
+
+
+# ---------------------------------------------------------------- amount baseline uses only the past (review I-10)
+
+def test_clean_profile_rows_are_row_level_properties(features):
+    clean = features.index[features["is_clean_profile"]].tolist()
+    assert clean == [1, 11, 14, 15, 16, 21]                    # usual device, home city, no data issue
+
+
+def test_screening_amount_uses_earlier_clean_rows_only(features):
+    assert features.loc[20, "amount_vs_clean_prior_median"] == 56.5      # vs #16 only, as in Parts 2-3
+    assert features.loc[20, "n_clean_prior"] == 1
+    assert pd.isna(features.loc[1, "clean_prior_median_vnd"])            # first row: no history
+    assert "56.5x median of earlier clean txns (n=1)" in features.loc[20, "screening_reasons"]
+
+
+def test_screening_never_looks_ahead(tmp_path):
+    before = build(REPO / "data").set_index("transaction_id")
+    d = _copy_with(tmp_path, [   # later, larger rows on each customer's usual device at home
+        "22,Thao,2020-09-30 10:00,90000000,Tiki,10.7721,106.6982,118.69.35.205,F4:5C:89:A3:03:A7",
+        "23,Lan,2020-09-30 10:00,90000000,Circle K,21.0285,105.8542,14.162.5.77,D8:BB:2C:71:0E:5A",
+    ])
+    after = build(d).set_index("transaction_id").loc[before.index]
+    cols = ["screening_status", "screening_reasons", "clean_prior_median_vnd", "is_largest_so_far"]
+    pd.testing.assert_frame_equal(before[cols], after[cols])
+
+
+def test_largest_so_far_needs_history(features):
+    assert not features.loc[[1, 11, 16], "is_largest_so_far"].any()      # first rows are not flagged
+    assert features.loc[9, "is_largest_so_far"] and features.loc[20, "is_largest_so_far"]
 
 
 def test_txn15_is_screened_out_only_by_shared_ip(features):
@@ -227,6 +270,40 @@ def test_ip_holder_section_states_the_snapshot_is_not_the_transaction_date(tmp_p
     text = report(build(REPO / "data"), tmp_path / "x.csv")
     header = next(line for line in text.splitlines() if line.startswith("[7]"))
     assert "current holders, may differ from the transaction dates" in header
+
+
+# ---------------------------------------------------------------- lookups outside the case data (review N-2)
+
+BANGKOK_ROWS = [
+    "22,Minh,2020-09-21 10:00,300000,Grab,13.7563,100.5018,1.46.10.20,3C:22:FB:10:4A:91",
+    "23,Lan,2020-09-21 11:00,300000,Grab,13.7563,100.5018,1.46.10.21,D8:BB:2C:71:0E:5A",
+]
+
+
+def test_new_ip_and_place_are_unknown_with_a_reason(tmp_path):
+    df = build(_copy_with(tmp_path, BANGKOK_ROWS)).set_index("transaction_id")
+    assert df.loc[[22, 23], "ip_lookup"].eq("not in snapshot").all()
+    assert df.loc[[22, 23], "gps_lookup"].eq("no reference place within 100 km").all()
+    assert df.loc[[22, 23], "ip_holder"].isna().all() and df.loc[[22, 23], "gps_country"].isna().all()
+
+
+def test_lookup_status_on_case_data(features):
+    assert features.loc[9, "ip_lookup"] == "invalid (ERROR)"
+    assert features.loc[7, "gps_lookup"] == "invalid (ERROR)"
+    assert features.loc[6, "gps_lookup"] == "no reference place within 100 km"
+    assert features["ip_lookup"].eq("in snapshot").sum() == 20
+
+
+def test_reports_state_lookup_coverage(tmp_path):
+    from fraudcase.detection.report import report as detection_report
+    df = build(_copy_with(tmp_path, BANGKOK_ROWS))
+    text = report(df, tmp_path / "x.csv")
+    assert "[8] Lookup coverage" in text
+    assert "IP holder known for 20/23 rows (2 not in the snapshot, 1 invalid IP)" in text
+    assert "#22 1.46.10.20" in text and "geolocation" in text
+    det = detection_report(df)
+    assert "#22  Minh  IP ?  (-                          ) GPS ?  -> n/a (IP not in snapshot;" in det
+    assert "[6] Lookup coverage" in det
 
 
 def test_ip_holder_does_not_affect_screening(features):

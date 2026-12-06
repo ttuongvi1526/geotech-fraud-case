@@ -12,15 +12,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.evidence.data_quality import add_quality_flags
+from fraudcase.evidence.data_quality import KNOWN_LANDMARKS, add_quality_flags
 from fraudcase.evidence.geo import (
+    REFERENCE_PLACES,
     add_travel_features,
     estimate_country,
     estimate_local_time,
     estimate_place,
     haversine_km,
 )
-from fraudcase.evidence.ip_registry import SNAPSHOT_DATE, lookup
+from fraudcase.evidence.ip_registry import REGISTRY, SNAPSHOT_DATE, lookup
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -31,6 +32,12 @@ AMOUNT_RATIO_FLAG = 3.0  # amount >= 3x the customer's median is flagged
 
 BASELINE = "baseline_candidate"
 INVESTIGATE = "needs_investigation"
+
+# Why an IP holder or a GPS country is (un)known. The registry snapshot and the reference
+# places only cover the case data; production would plug in an IP-intelligence feed and a
+# geolocation / reverse-geocoding service (see coverage_lines).
+IP_FOUND, IP_NOT_IN_SNAPSHOT, IP_INVALID = "in snapshot", "not in snapshot", "invalid (ERROR)"
+GPS_FOUND, GPS_NO_PLACE, GPS_INVALID = "reference place", "no reference place within 100 km", "invalid (ERROR)"
 
 
 def load(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -85,9 +92,7 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
     out["ip_customers"] = _customers_by(out, "ip_address", "ip_valid")
     out["ip24_customers"] = _customers_by(out, "ip_prefix24", "ip_valid")
 
-    median = out.groupby("customer")["amount_vnd"].transform("median")
-    out["amount_vs_median"] = (out["amount_vnd"] / median).round(1)
-    out["is_customer_max_amount"] = out["amount_vnd"].eq(out.groupby("customer")["amount_vnd"].transform("max"))
+    out = add_amount_baseline(out)
 
     # Context only, never used in screening: place estimate and local clock time.
     rows = []
@@ -105,10 +110,56 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
     out[cols] = pd.DataFrame(rows, columns=cols, index=out.index)
 
     # Context only: who holds the IP block (registry snapshot) and the GPS country.
+    # Both lookups are hand-built for the case data, so a new IP or place returns "unknown";
+    # the *_lookup columns say why a value is missing (see coverage_lines).
     owners = [lookup(ip) if ok else (None, None, None) for ip, ok in zip(out["ip_address"], out["ip_valid"])]
     out[["ip_holder", "ip_kind", "ip_registry_country"]] = pd.DataFrame(owners, index=out.index)
+    out["ip_lookup"] = [IP_INVALID if not ok else (IP_FOUND if isinstance(h, str) else IP_NOT_IN_SNAPSHOT)
+                        for h, ok in zip(out["ip_holder"], out["ip_valid"])]
     out["gps_country"] = [estimate_country(lat, lon) if ok else None
                           for lat, lon, ok in zip(out["latitude"], out["longitude"], out["location_valid"])]
+    out["gps_lookup"] = [GPS_INVALID if not ok else (GPS_FOUND if isinstance(cc, str) else GPS_NO_PLACE)
+                         for cc, ok in zip(out["gps_country"], out["location_valid"])]
+    return out
+
+
+def add_amount_baseline(df: pd.DataFrame) -> pd.DataFrame:
+    """Amount features that use only the past, so screening never looks ahead.
+
+    A row is a *clean profile* row if it is on the usual device, in the home city, has no
+    data error or warning and a valid key and time. These are properties of the row itself,
+    known when it happens, so the clean history does not depend on later rows or on the
+    screening result. For each row:
+      clean_prior_median_vnd / n_clean_prior  median and count of the customer's EARLIER
+                                              clean-profile amounts (NaN / 0 if none);
+      amount_vs_clean_prior_median            amount / that median;
+      is_largest_so_far                       larger than every earlier amount (needs >= 1).
+    Rows with an invalid key or time get no baseline and never enter anyone's history.
+    """
+    out = df.copy()
+    in_home = out["in_home_city"].astype("boolean").fillna(False).astype(bool)
+    usable = out["key_valid"] & out["time"].notna() & out["amount_vnd"].notna()
+    out["is_clean_profile"] = (usable & out["is_usual_device"] & in_home
+                               & out["dq_error_fields"].eq("") & out["dq_warning_fields"].eq(""))
+    clean_hist: dict = {}
+    all_hist: dict = {}
+    med, n, largest = {}, {}, {}
+    for i in out.sort_values(["customer", "time", "transaction_id"]).index:
+        if not usable[i]:
+            med[i], n[i], largest[i] = float("nan"), 0, False
+            continue
+        cust, amt = out.at[i, "customer"], out.at[i, "amount_vnd"]
+        clean, prior = clean_hist.setdefault(cust, []), all_hist.setdefault(cust, [])
+        med[i] = float(pd.Series(clean).median()) if clean else float("nan")
+        n[i] = len(clean)
+        largest[i] = bool(prior) and amt > max(prior)
+        prior.append(amt)
+        if out.at[i, "is_clean_profile"]:
+            clean.append(amt)
+    out["clean_prior_median_vnd"] = pd.Series(med)
+    out["n_clean_prior"] = pd.Series(n).astype(int)
+    out["amount_vs_clean_prior_median"] = (out["amount_vnd"] / out["clean_prior_median_vnd"]).round(1)
+    out["is_largest_so_far"] = pd.Series(largest).astype(bool)
     return out
 
 
@@ -133,21 +184,31 @@ def screening_reasons(r: pd.Series) -> list[str]:
     elif not r["in_home_city"]:
         reasons.append(f"{r['home_distance_km']:,.0f} km from home")
     if r["speed_band"] == "IMPOSSIBLE":
-        reasons.append(f"impossible travel vs #{r['prev_ref_txn']} ({r['speed_kmh']:,.0f} km/h)")
+        warned = r.get("speed_pair_warning_ids") or []
+        if warned:
+            # Same reading as report section [2]: a WARNING point makes it an inconsistency.
+            sides = ", ".join(f"#{tid(x)}" for x in warned)
+            reasons.append(f"location inconsistency vs #{r['prev_ref_txn']} ({r['speed_kmh']:,.0f} km/h;"
+                           f" location WARNING on {sides}), not proof of travel")
+        else:
+            reasons.append(f"impossible travel vs #{r['prev_ref_txn']} ({r['speed_kmh']:,.0f} km/h)")
     for col, label in [("device_customers", "device"), ("ip_customers", "IP"), ("ip24_customers", "IP /24")]:
         others = _others(r[col], r["customer"])
         if others and not (label == "IP /24" and _others(r["ip_customers"], r["customer"]) == others):
             reasons.append(f"{label} shared with {others}")
-    if r["amount_vs_median"] >= AMOUNT_RATIO_FLAG:
-        reasons.append(f"amount {r['amount_vs_median']:g}x customer median")
-    if r["is_customer_max_amount"]:
-        reasons.append("customer's largest amount")
+    if r["amount_vs_clean_prior_median"] >= AMOUNT_RATIO_FLAG:
+        reasons.append(f"amount {r['amount_vs_clean_prior_median']:g}x median of earlier clean txns"
+                       f" (n={r['n_clean_prior']})")
+    if r["is_largest_so_far"]:
+        reasons.append("largest amount so far")
     return reasons
 
 
 def add_screening(df: pd.DataFrame) -> pd.DataFrame:
     """Triage only: baseline = usual device + home city + no flag of any kind."""
     out = df.copy()
+    out["speed_pair_warning_ids"] = [location_warning_sides(out, r) if r["speed_band"] == "IMPOSSIBLE" else []
+                                     for _, r in out.iterrows()]
     reasons = out.apply(screening_reasons, axis=1)
     out["screening_reasons"] = reasons.apply("; ".join)
     out["screening_status"] = reasons.apply(lambda rs: BASELINE if not rs else INVESTIGATE)
@@ -250,7 +311,37 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
         holder = (f"{r.ip_holder} ({r.ip_kind}, {r.ip_registry_country})"
                   if isinstance(r.ip_holder, str) else "not in snapshot")
         lines.append(f"  {ip:<16} {holder:<45} {_ids(g)}")
+
+    lines += ["", "[8] Lookup coverage"] + ["  " + x for x in coverage_lines(df)]
     return "\n".join(lines)
+
+
+def coverage_lines(df: pd.DataFrame) -> list[str]:
+    """How many rows the hand-built lookups could judge, and what a new row would need.
+
+    The IP registry, the reference places and the landmark list are fitted to the case
+    data. A row outside them comes back "unknown" (never a guess), so the Rule A replay,
+    the place / local-time context and the default-coordinate check cannot judge it."""
+    n = len(df)
+    ip_miss = df.loc[df["ip_lookup"] == IP_NOT_IN_SNAPSHOT]
+    gps_miss = df.loc[df["gps_lookup"] == GPS_NO_PLACE]
+    lines = [f"IP holder known for {(df['ip_lookup'] == IP_FOUND).sum()}/{n} rows"
+             f" ({len(ip_miss)} not in the snapshot, {(df['ip_lookup'] == IP_INVALID).sum()} invalid IP)",
+             f"GPS country known for {(df['gps_lookup'] == GPS_FOUND).sum()}/{n} rows"
+             f" ({len(gps_miss)} with no reference place within 100 km,"
+             f" {(df['gps_lookup'] == GPS_INVALID).sum()} invalid location)"]
+    if len(ip_miss):
+        lines.append("  not in snapshot: " + ", ".join(f"#{tid(i)} {ip}" for i, ip in
+                                                        zip(ip_miss["transaction_id"], ip_miss["ip_address"])))
+    if len(gps_miss):
+        lines.append("  no reference place: " + ", ".join(f"#{tid(i)}" for i in gps_miss["transaction_id"]))
+    lines += [f"The lookups are hand-built for the case data ({len(REGISTRY)} IP blocks, {len(REFERENCE_PLACES)} places,"
+              f" {len(KNOWN_LANDMARKS)} known default coordinate).",
+              "A new row outside them comes back 'unknown': Rule A, place / local time and the default-coordinate",
+              "check cannot judge it. In production: an IP-intelligence feed (holder, type, VPN / hosting flags,",
+              "historical records), a geolocation and reverse-geocoding service, and a maintained list of default",
+              "coordinates."]
+    return lines
 
 
 def main(argv=None) -> None:
