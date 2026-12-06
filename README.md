@@ -88,14 +88,15 @@ $env:PYTHONPATH = "src"
 python -m fraudcase.evidence
 ```
 
-Writes the full feature table to `output/evidence_features.csv` and prints seven sections:
+Writes the full feature table to `output/evidence_features.csv` and prints eight sections:
 1. data errors;
 2. impossible-travel pairs;
 3. device and IP links;
 4. `needs_investigation` rows with reasons;
 5. `baseline_candidate` rows;
 6. place and local time outside the home city (context only);
-7. IP holders from a dated registry snapshot (context only).
+7. IP holders from a dated registry snapshot (context only);
+8. lookup coverage: how many rows the hand-built IP and place lookups can judge.
 
 ## Part 1 – SQL links
 
@@ -112,12 +113,13 @@ A `dq_errors` table, built from the same validation rules as the Python code, ke
 python -m fraudcase.detection
 ```
 
-Prints five sections:
+Prints six sections:
 1. Rule A vs Rule B metrics and overlap bounds;
 2. Rule A replayed on the case data (IP registry country vs GPS country);
 3. Rule B replayed on the case data;
 4. card-testing bursts, with the early-warning point and any cash-out;
-5. tier routing for the case data.
+5. tier routing for the case data;
+6. lookup coverage for Rule A.
 
 ## Tests
 
