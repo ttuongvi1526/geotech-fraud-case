@@ -36,21 +36,35 @@ def rule_b_replay(tx: pd.DataFrame, multiplier: float = RULE_B_MULTIPLIER) -> pd
     # Real-time routing may only use the past: median of the customer's earlier transactions.
     out["prior_median_vnd"] = out.groupby("customer")["amount_vnd"].transform(lambda s: s.shift().expanding().median())
     out["amount_vs_prior_median"] = (out["amount_vnd"] / out["prior_median_vnd"]).round(2)
-    # A baseline that excludes earlier rows under investigation: fraud rows (e.g. card tests)
-    # would otherwise pull the average down or up. n_clean_prior says how much history it has.
-    if "screening_status" in out:
-        clean = out["amount_vnd"].where(out["screening_status"].eq("baseline_candidate"))
+    # A baseline from earlier clean-profile rows only (usual device, home city, no data issue;
+    # evidence.analysis.add_amount_baseline). These are properties of each row known when it
+    # happens, so the baseline never looks ahead and does not depend on the screening result.
+    # Fraud rows (e.g. card tests) would otherwise pull the average down or up.
+    # n_clean_prior says how much history it has.
+    if "is_clean_profile" in out:
+        clean = out["amount_vnd"].where(out["is_clean_profile"].astype(bool))
         g = clean.groupby(out["customer"])
         out["clean_prior_avg_vnd"] = g.transform(lambda s: s.shift().expanding().mean())
-        out["n_clean_prior"] = g.transform(lambda s: s.shift().expanding().count()).fillna(0).astype(int)
+        if "n_clean_prior" not in out:     # already set by the evidence feature table
+            out["n_clean_prior"] = g.transform(lambda s: s.shift().expanding().count()).fillna(0).astype(int)
         out["amount_vs_clean_prior_avg"] = (out["amount_vnd"] / out["clean_prior_avg_vnd"]).round(2)
     new_device = ~out["is_usual_device"].astype("boolean").fillna(False)
     out["rule_b"] = (new_device & out["first_at_vendor"] & out["amount_vs_prior_avg"].gt(multiplier)).astype(bool)
+    if "amount_vs_clean_prior_avg" in out:
+        # Counterfactual only (not routed): Rule B with the clean baseline. On the case data it
+        # still misses every Thao fraud row, because the ring stayed at or below 3x her one clean
+        # purchase, and it would fire on the undecided #6, #7 and #9.
+        out["rule_b_clean"] = (new_device & out["first_at_vendor"]
+                               & out["amount_vs_clean_prior_avg"].gt(multiplier)).astype(bool)
     return out.sort_values("transaction_id")
 
 
 def rule_a_replay(tx: pd.DataFrame) -> pd.DataFrame:
     """Rule A (IP country != GPS country) with the registry country as the IP country.
+
+    rule_a_note says why the rule could not be evaluated (invalid IP, IP not in the
+    snapshot, invalid location, no reference place), so a new row outside the hand-built
+    lookups reads as "not judged", never as "silent".
 
     Needs the evidence context columns ip_registry_country and gps_country. rule_a is
     <NA> when either side is unknown (invalid IP, IP not in the snapshot, invalid or
@@ -62,7 +76,17 @@ def rule_a_replay(tx: pd.DataFrame) -> pd.DataFrame:
     known = ip_cc.notna() & gps_cc.notna()
     out["rule_a"] = pd.array([bool(a != g) if k else pd.NA for a, g, k in zip(ip_cc, gps_cc, known)],
                              dtype="boolean")
+    out["rule_a_note"] = [_unknown_note(r) if not k else "" for (_, r), k in zip(out.iterrows(), known)]
     return out
+
+
+def _unknown_note(r) -> str:
+    parts = []
+    if pd.isna(r["ip_registry_country"]):
+        parts.append("IP " + str(r.get("ip_lookup", "unknown")))
+    if pd.isna(r["gps_country"]):
+        parts.append("GPS " + str(r.get("gps_lookup", "unknown")))
+    return "; ".join(parts)
 
 
 @dataclass(frozen=True)

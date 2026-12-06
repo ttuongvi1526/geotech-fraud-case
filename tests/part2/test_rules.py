@@ -66,6 +66,31 @@ def test_routing_median_uses_only_earlier_transactions():
     assert b.loc[3, "prior_median_vnd"] == 1_500_000                    # median of #1 and #2 only
 
 
+def test_clean_baseline_does_not_fix_rule_b_for_thao():
+    """Review N-3: against her one clean purchase the ring stays at or below 3x, so a clean
+    baseline still misses every Thao fraud row and would fire on the undecided #6, #7, #9."""
+    b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
+    assert sorted(b.index[b["rule_b_clean"]]) == [6, 7, 9, 20]
+    assert b.loc[[2, 3, 5, 8, 10], "amount_vs_clean_prior_avg"].max() == 3.0   # fraud verdicts: never above 3x
+    assert b.loc[[2, 3, 5, 8, 10], "n_clean_prior"].eq(1).all()                 # thin, one-row history
+
+
+def test_clean_baseline_does_not_depend_on_screening():
+    df = build(REPO / "data")
+    with_status = rule_b_replay(df)["clean_prior_avg_vnd"]
+    without = rule_b_replay(df.drop(columns=["screening_status", "screening_reasons"]))["clean_prior_avg_vnd"]
+    pd.testing.assert_series_equal(with_status, without)
+
+
+def test_rule_a_unknown_says_why():
+    from fraudcase.detection.rules import rule_a_replay
+    note = rule_a_replay(build(REPO / "data")).set_index("transaction_id")["rule_a_note"]
+    assert note.loc[6] == "GPS no reference place within 100 km"
+    assert note.loc[7] == "GPS invalid (ERROR)"
+    assert note.loc[9] == "IP invalid (ERROR)"
+    assert note.loc[2] == ""
+
+
 def test_clean_baseline_leaves_out_the_card_tests():
     b = rule_b_replay(build(REPO / "data")).set_index("transaction_id")
     assert b.loc[20, "prior_avg_vnd"] == 31_250                         # #16-#19, three of them card tests

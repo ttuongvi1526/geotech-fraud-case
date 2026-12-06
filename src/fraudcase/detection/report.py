@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 from fraudcase.detection.card_testing import STAGE_CASHOUT, card_testing_alerts, find_bursts
-from fraudcase.evidence.analysis import REPO, build, tid
+from fraudcase.evidence.analysis import REPO, build, coverage_lines, tid
 from fraudcase.detection.rule_metrics import summary_lines
 from fraudcase.detection.rules import route_alert, rule_a_replay, rule_b_replay
 
@@ -21,8 +21,9 @@ def detection_table(df: pd.DataFrame) -> pd.DataFrame:
     Joined on the row index, not on transaction_id, so a duplicated or missing id cannot
     multiply or drop rows. Routing uses only the past (median of earlier transactions)."""
     b = rule_b_replay(df)[["prior_avg_vnd", "first_at_vendor", "amount_vs_prior_avg",
-                           "prior_median_vnd", "amount_vs_prior_median", "rule_b"]]
-    a = rule_a_replay(df)[["rule_a"]]
+                           "prior_median_vnd", "amount_vs_prior_median", "rule_b",
+                           "clean_prior_avg_vnd", "amount_vs_clean_prior_avg", "rule_b_clean"]]
+    a = rule_a_replay(df)[["rule_a", "rule_a_note"]]
     out = card_testing_alerts(df).join(b).join(a)
     routes = [
         route_alert(None if pd.isna(r.rule_a) else bool(r.rule_a), r.rule_b, r.card_test_stage,
@@ -43,15 +44,18 @@ def report(df: pd.DataFrame) -> str:
     for r in t.itertuples():
         ip = r.ip_registry_country if isinstance(r.ip_registry_country, str) else "?"
         gps = r.gps_country if isinstance(r.gps_country, str) else "?"
-        verdict = "n/a (country unknown)" if pd.isna(r.rule_a) else ("FIRES" if r.rule_a else "-")
+        verdict = f"n/a ({r.rule_a_note})" if pd.isna(r.rule_a) else ("FIRES" if r.rule_a else "-")
         holder = r.ip_holder if isinstance(r.ip_holder, str) else "-"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} IP {ip:<2} ({holder:<27}) GPS {gps:<2} -> {verdict}")
 
-    lines += ["", "[3] Rule B replayed on the case data (non-usual devices)"]
+    lines += ["", "[3] Rule B replayed on the case data (non-usual devices). Right: the same rule against the",
+              "    average of earlier clean rows (usual device, home city, no data issue); a check, not routed"]
     for r in t[~t["is_usual_device"]].itertuples():
         ratio = "-" if pd.isna(r.amount_vs_prior_avg) else f"{r.amount_vs_prior_avg:.1f}x"
+        clean = "-" if pd.isna(r.amount_vs_clean_prior_avg) else f"{r.amount_vs_clean_prior_avg:.1f}x"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.amount_vnd:>10,.0f}  vs prior avg {ratio:>7}"
-                     f"  first@vendor={'Y' if r.first_at_vendor else 'N'}  -> {'FLAG' if r.rule_b else '-'}")
+                     f"  first@vendor={'Y' if r.first_at_vendor else 'N'}  -> {'FLAG' if r.rule_b else '-':<4}"
+                     f" | vs clean avg {clean:>6} (n={r.n_clean_prior}) -> {'FLAG' if r.rule_b_clean else '-'}")
 
     lines += ["", "[4] Card testing"]
     bursts = find_bursts(df)
@@ -70,6 +74,9 @@ def report(df: pd.DataFrame) -> str:
     for r in t[t["tier"].notna()].itertuples():
         also = f"  (also card-test {r.card_test_stage})" if r.card_test_stage and r.tier != 3 else ""
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} tier {r.tier}: {r.tier_action}{also}")
+
+    lines += ["", "[6] Lookup coverage (Rule A needs both an IP country and a GPS country)"]
+    lines += ["  " + x for x in coverage_lines(df)]
     return "\n".join(lines)
 
 
