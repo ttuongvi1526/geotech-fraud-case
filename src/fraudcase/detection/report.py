@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.detection.card_testing import STAGE_CASHOUT, card_testing_alerts, find_bursts
+from fraudcase.detection.card_testing import (STAGE_CASHOUT, card_testing_alerts, find_bursts,
+                                              find_cross_account_bursts, find_slow_bursts)
 from fraudcase.detection.drain import MIN_NEW_DEVICES, SPEND_MULTIPLE, add_drain, first_trips
 from fraudcase.detection.known_bad import SEED, add_known_bad, effectiveness
 from fraudcase.evidence.analysis import REPO, build, coverage_lines, tid
@@ -76,6 +77,16 @@ def report(df: pd.DataFrame) -> str:
             gap = (r.time - b["alert_time"]).total_seconds() / 60
             lines.append(f"     cash-out      #{tid(r.transaction_id)} {r.time:%m-%d %H:%M} {r.amount_vnd:,.0f} VND"
                          f" ({gap:.0f} min after warning) -> block and review")
+
+    fast = {tuple(b["members"]) for b in bursts}
+    for label, found in [("cross-account (one device, any account; shadow)", find_cross_account_bursts(df)),
+                         ("slow (>= 5 small charges on one device in 24 h; shadow)", find_slow_bursts(df))]:
+        extra = [b for b in found if tuple(b["members"]) not in fast]
+        same = len(found) - len(extra)
+        lines.append(f"  {label}: {len(found)} burst(s)" + (f", {same} same as above" if same else ""))
+        for b in extra:
+            lines.append(f"     {b['id']} on {b['device']} across {', '.join(b['customers'])}: "
+                         + ", ".join(f"#{m}" for m in b["members"]) + f"; warning at #{b['alert_txn']}")
 
     lines += ["", f"[5] New-device drain (shadow): 7-day spend on new devices > {SPEND_MULTIPLE:g}x the clean baseline"
                   f" and >= {MIN_NEW_DEVICES} new devices"]
