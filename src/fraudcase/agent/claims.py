@@ -4,7 +4,8 @@ only ever reads text rendered from the claims that pass the grounding check.
 A claim holds the text, the field it is about (a dotted path into one tool's output, e.g.
 "lookup_entity_links.n_accounts"), the value it asserts, and the id of the tool call that
 supports it. Verdict, confidence and recommended actions are claims too, so one checker
-covers everything the summary says.
+covers everything the summary says. A needs_human summary also names its reason, picked from
+a fixed list (grounding.HANDOFF_REASONS), so the analyst reads a reason code, not model wording.
 """
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ class Summary:
     not_verified: list[str] = field(default_factory=list)
     label: str = ""
     expect: str = ""          # fixtures only: "pass" or "reject" (regression cases)
+    reason: str = ""          # needs_human only: one of grounding.HANDOFF_REASONS
 
     def of_kind(self, kind: str) -> list[Claim]:
         return [c for c in self.claims if c.kind == kind]
@@ -64,7 +66,7 @@ class Summary:
 def summary_from_dict(d: dict) -> Summary:
     return Summary(int(d["txn_id"]), [Claim(**c) for c in d["claims"]],
                    [int(x) for x in d.get("related_transactions", [])], list(d.get("not_verified", [])),
-                   d.get("label", ""), d.get("expect", ""))
+                   d.get("label", ""), d.get("expect", ""), d.get("reason", ""))
 
 
 def fixtures() -> list[Path]:

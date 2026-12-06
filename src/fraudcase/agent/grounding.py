@@ -19,11 +19,27 @@ Claim-level checks
                     only as context, so an evidence claim on it is moved to context; a source
                     far from the transaction date must say its date
   6 Confidence      high / medium / low / n/a only, never a percentage; `high` needs two
-                    passing evidence lines from different tools, one of them a link or a pattern
+                    passing evidence lines from different tools, one of them a link or a pattern;
+                    needs_human carries n/a and a reason from HANDOFF_REASONS
   7 Policy          each recommended action is on the allow-list for the verdict
-Summary-level check
+Summary-level checks
   8 Completeness    linked accounts, the card-testing burst, data-quality flags and what was
-                    not verified are each addressed when the tools found them
+                    not verified are each addressed when the tools found them, and so is every
+                    routing signal that fired (detect_patterns.routing.signals): each needs a
+                    passing claim on the field behind it, or a not_verified entry naming it
+  9 Verdict         the verdict must follow from what the tools returned, not only from the
+                    claims the model chose to make (the Part 1 rules, docs/1_evidence_analysis.md
+                    section 1.4):
+                    - `fraud` needs a passing evidence claim for line A (the device or IP is on
+                      another customer's account, or a confirmed known-bad entry) or line D (a
+                      card-testing pattern);
+                    - if the tools show line A or D, or a shadow signal that would point to it
+                      (the new-device drain, a pending known-bad entry), the verdict cannot be
+                      `legit`: it must be `fraud` or `needs_human`;
+                    - `legit` needs the customer's usual device.
+                    The drain and pending entries can stop a legit verdict but cannot carry a
+                    fraud verdict: the drain's precision is not measured yet, and a pending entry
+                    was itself built from Medium-confidence verdicts.
 
 The analyst never reads the model's wording: render() writes each line from a template over
 the cited tool value (agent/templates.py). The wording check above is a second line: a claim
@@ -36,6 +52,7 @@ import re
 from dataclasses import dataclass, field
 
 from fraudcase.agent.claims import Claim, Summary
+from fraudcase.agent.handoff import HANDOFF_REASONS
 from fraudcase.agent.templates import render_action, render_claim
 from fraudcase.agent.tools import ToolResult
 
@@ -62,6 +79,20 @@ _TYPE_WORDS = {"vpn": ("is_vpn", "vpn"), "proxy": ("is_vpn", "proxy"), "tor": ("
                "datacenter": ("is_hosting", "hosting")}
 _TYPE = re.compile(r"\b(vpn|proxy|tor|hosting|data center|datacenter)\b", re.IGNORECASE)
 LINK_OR_PATTERN_TOOLS = ("lookup_entity_links", "detect_patterns")
+
+# Check 8, routing signals: the fields that address each signal, matched by the first key found
+# in the signal's name (so "Rule A and B" is matched before "Rule A"). A claim citing
+# detect_patterns.routing addresses every signal.
+SIGNAL_FIELDS = (
+    ("known-bad", ("detect_patterns.known_bad",)),
+    ("Rule A and B", ("get_transaction_context.history", "ip_intel.", "geo_time.country")),
+    ("Rule B", ("get_transaction_context.history",)),
+    ("card-test", ("detect_patterns.card_test",)),
+    ("drain", ("detect_patterns.drain",)),
+    ("tier 4", ("ip_intel.", "geo_time.country")),
+    ("Rule A", ("ip_intel.", "geo_time.country")),
+)
+ROUTING_FIELD = "detect_patterns.routing"
 
 # Actions an analyst may be offered, per verdict. Anything else is refused (check 7). Closing
 # or freezing a victim's account, and acting without the analyst, are never on any list.
@@ -337,6 +368,10 @@ def check_summary(s: Summary, calls: list[ToolResult]) -> Report:
     if s.verdict == "needs_human" and conf and conf[0].value != "n/a":
         summary_failed.append(6)
         notes.append("needs_human carries confidence n/a and a reason")
+    if s.verdict == "needs_human" and s.reason not in HANDOFF_REASONS:
+        summary_failed.append(6)
+        notes.append("needs_human must name its reason, one of: " + "; ".join(HANDOFF_REASONS)
+                     + (f" (got {s.reason!r})" if s.reason else ""))
 
     # 8 completeness: what the tools found must be addressed
     ok_claims = [r.claim for r in results if r.status in (PASS, CONTEXT)]
@@ -355,10 +390,91 @@ def check_summary(s: Summary, calls: list[ToolResult]) -> Report:
         missing.append("data-quality flags")
     if not s.not_verified:
         missing.append("what could not be verified")
+    for signal in pat.data["routing"]["signals"] if pat else []:
+        if not signal_addressed(signal, ok_claims, s.not_verified):
+            missing.append(f"routing signal '{signal}'")
     if missing:
         summary_failed.append(8)
         notes.append("INCOMPLETE: not addressed: " + "; ".join(missing))
+
+    # 9 verdict consistency, from the tool outputs
+    for problem in verdict_problems(s, results, calls):
+        summary_failed.append(9)
+        notes.append("VERDICT: " + problem)
     return Report(results, sorted(set(summary_failed)), notes)
+
+
+def signal_fields(signal: str) -> tuple:
+    """The fields that address a routing signal (check 8)."""
+    for key, fields in SIGNAL_FIELDS:
+        if key.lower() in signal.lower():
+            return fields + (ROUTING_FIELD,)
+    return (ROUTING_FIELD,)
+
+
+def signal_addressed(signal: str, ok_claims: list[Claim], not_verified: list[str]) -> bool:
+    fields = signal_fields(signal)
+    if any(c.field.startswith(fields) for c in ok_claims):
+        return True
+    names = {signal.lower()} | {k.lower() for k, _ in SIGNAL_FIELDS if k.lower() in signal.lower()}
+    return any(n in item.lower() for item in not_verified for n in names)
+
+
+def lines_shown(calls: list[ToolResult]) -> tuple[dict, dict]:
+    """What the tools show, before any claim: (lines that can carry a fraud verdict, shadow
+    signals that only stop a legit one). Each maps a short name to a description."""
+    support, shadow = {}, {}
+    for c in calls:
+        if c.tool == "lookup_entity_links" and c.ok and c.data.get("n_accounts", 0) > 1:
+            support["A"] = (f"line A: {c.data['kind']} {c.data['entity']} is on {c.data['n_accounts']}"
+                            f" accounts ({', '.join(c.data['accounts'])})")
+    pat = _canonical(calls, "detect_patterns")
+    if pat is not None:
+        kb, card = pat.data["known_bad"], pat.data["card_test"]
+        if kb["kind"] and kb["status"] == "confirmed":
+            support["A known-bad"] = f"line A: confirmed known-bad {kb['kind']}"
+        elif kb["kind"]:
+            shadow["pending known-bad"] = f"pending known-bad {kb['kind']} (not confirmed)"
+        if card["burst_members"]:
+            support["D"] = ("line D: card-testing burst " + ", ".join(f"#{x}" for x in card["burst_members"])
+                            + (f" ({card['stage']})" if card["stage"] else ""))
+        if pat.data["drain"]["flag"]:
+            shadow["drain"] = "new-device drain (shadow signal)"
+    return support, shadow
+
+
+def _supports(r: ClaimResult) -> bool:
+    """Whether a passing evidence claim carries line A or D (check 9)."""
+    if r.claim.kind != "evidence" or r.status != PASS or r.source is None:
+        return False
+    f, d = r.claim.field, r.source.data
+    if f.startswith("lookup_entity_links"):
+        return d.get("n_accounts", 0) > 1
+    if f.startswith("detect_patterns.card_test"):
+        return bool(d["card_test"]["burst_members"])
+    if f.startswith("detect_patterns.known_bad"):
+        return bool(d["known_bad"]["kind"]) and d["known_bad"]["status"] == "confirmed"
+    return False
+
+
+def verdict_problems(s: Summary, results: list[ClaimResult], calls: list[ToolResult]) -> list[str]:
+    """Check 9: does the verdict follow from the tool outputs (Part 1 rules)?"""
+    support, shadow = lines_shown(calls)
+    out = []
+    if s.verdict == "fraud" and not any(_supports(r) for r in results):
+        out.append("fraud needs a passing evidence claim for line A (device or IP on another customer's"
+                   " account, or a confirmed known-bad entry) or line D (card-testing pattern)"
+                   + ("; the tools show " + "; ".join(support.values()) if support else
+                      "; the tools show neither"))
+    if s.verdict == "legit":
+        shown = list(support.values()) + list(shadow.values())
+        if shown:
+            out.append("the tools show " + "; ".join(shown) + ": the verdict cannot be legit"
+                       " (fraud, or needs_human with a reason)")
+        ctx = _canonical(calls, "get_transaction_context")
+        if ctx is not None and not ctx.data.get("is_usual_device"):
+            out.append("legit needs the customer's usual device; this transaction is not on it")
+    return out
 
 
 def render(s: Summary, report: Report) -> str:
@@ -368,7 +484,7 @@ def render(s: Summary, report: Report) -> str:
         raise ValueError("render only a summary that passed the grounding check")
     ok = {r.claim.id: r for r in report.claims}
     lines = [f"verdict: {s.verdict}", "confidence: " + ", ".join(str(c.value) for c in s.of_kind("confidence")),
-             "evidence:"]
+             *([f"reason (needs_human): {s.reason}"] if s.verdict == "needs_human" else []), "evidence:"]
     for c in s.of_kind("evidence"):
         if ok[c.id].status == PASS:
             lines.append(f"  - {render_claim(c, ok[c.id].source)}")

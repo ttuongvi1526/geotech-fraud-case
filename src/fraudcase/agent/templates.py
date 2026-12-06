@@ -94,6 +94,14 @@ TEMPLATES: dict[str, Template] = {
     "geo_time.speed_kmh": lambda v, r: (
         f"{fmt(r.data.get('distance_km'))} km from #{r.data.get('previous_txn')} at {fmt(v)} km/h"
         f" ({r.data.get('speed_band')})"),
+    "detect_patterns.drain.flag": lambda v, r: (
+        f"new-device drain {'trips' if v else 'does not trip'}"
+        + (f": {_get(r.data, 'drain.reason')}" if v else "") + " (shadow signal, precision not yet measured)"),
+    "detect_patterns.known_bad.kind": lambda v, r: (
+        f"known-bad list: {_get(r.data, 'known_bad.reason') or 'no match'}"),
+    "detect_patterns.routing.signals": lambda v, r: (
+        f"routing: tier {fmt(_get(r.data, 'routing.tier'))}, action {_get(r.data, 'routing.action')};"
+        f" signals that fired: {fmt(v)}"),
     "ip_intel.holder": lambda v, r: (
         f"IP {r.args['ip']} holder: {fmt(v)} ({r.data.get('kind')}, registered in"
         f" {r.data.get('registry_country')}); registry snapshot as of {r.as_of}"

@@ -21,6 +21,13 @@ from dataclasses import dataclass
 from fraudcase.agent.tools import CaseTools, ToolResult
 
 
+# Every reason a case may go to a human. The pre-check uses the first five; the sixth comes
+# from the draft (the grounding check). A needs_human summary must name one of them.
+HANDOFF_REASONS = ("tool failure", "decisive field is ERROR", "lookup came back unknown",
+                   "customer's usual device is in the fraud cluster", "evidence lines conflict",
+                   "fewer than two grounded lines")
+
+
 @dataclass(frozen=True)
 class Handoff:
     reason: str
