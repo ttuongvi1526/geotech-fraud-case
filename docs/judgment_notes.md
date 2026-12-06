@@ -161,3 +161,16 @@ What I kept:
 - **No verdict changes, two confidence changes.** The IP holders and the White House point weaken location, local time and IP-vs-GPS readings. #2, #8 and #17–20 rest on device `A8:20…`. #3, #5 and #10 rest on the 156.33.241.x range as a tooling fingerprint, so they are Medium.
 - **#4, #6, #7, #9 and #15 stay `can't tell`.** A Comcast business IP shared by #4 and #15 is a reason to ask, not a link to the ring.
 - **The combined rule decision.** I made it explicit in one line (B in the review queue now, A in shadow and later a conditional step-up) rather than switching to "B only".
+
+### J13. Decisions in the last changes, and the trade-offs I accept
+
+| Decision | What I chose | Trade-off I accept |
+|---|---|---|
+| Known-bad list | Checked before every tier. A device match goes to tier 1 (block and review), a /24 range alone to tier 2 (manual review). Devices stay until removed; ranges expire after 30 days | A range is shared and reassigned, so a range match never blocks on its own. 30 days is my judgment and needs the weekly match check to tune |
+| Seed date | The seed entries count from Sep 20, the day after Lan's dispute, so the replay never uses hindsight | The brief gives no confirmation date. On the case data the list catches only #10; the ring's own device is listed too late for #20 |
+| Drain thresholds | More than 5x the clean baseline on at least 3 new devices in 7 days; below 3 clean rows, the larger of the customer's median and a 1M population default | 5x, 3 devices and 1M are starting points, not fitted values. It also holds 3 `can't tell` rows on Thao's account, so it stays in shadow until its precision is measured |
+| One clean baseline | The median of earlier clean rows, used by Part 1 screening, the Rule B check and the drain signal | Rule B itself keeps the brief's definition (mean of all prior transactions), so the replay stays faithful to the rule as given |
+| Card-testing variants | Cross-account and 24-hour versions run in shadow; the 10-minute per-customer rule stays the fast path | Their volume on full traffic is unknown; on the case data they find nothing new |
+| Grounding check outcomes | Three outcomes, not two: pass, fail, and "moved to context" for a true value that carries a WARNING (Washington) | A summary that relies on a WARNING value still passes, but only as context, and the completeness check asks for the flag to be stated |
+| Hand-off order | Usual device in the cluster is checked before conflict, because it is the more specific reason | An analyst sees one reason, not all of them; the hand-off packet carries the facts for the rest |
+| Lookups | CSV files in `data/lookups/` behind `ip_intel` and `geo_country`, copied with the data folder | A new row still needs a person to add a line until a production feed sits behind the same interface |

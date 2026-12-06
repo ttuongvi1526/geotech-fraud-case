@@ -11,7 +11,7 @@ In September 2020, Thao found many card transactions she did not make and asked 
 The data contains deliberate traps: invalid values, spoofed-looking locations and misleading labels. The task has three parts:
 1. **Read the evidence.** Give a verdict per transaction, map how the cases connect, and judge the card freeze.
 2. **Design detection.** Choose between two rules under limited review capacity, and add one new signal.
-3. **Design an AI agent.** Review an AI-written case summary, then design an agent that investigates disputes with tools, grounding checks and hand-offs to a human. This part is design only.
+3. **Design an AI agent.** Review an AI-written case summary, then design an agent that investigates disputes with tools, grounding checks and hand-offs to a human. The brief asks for a design; the parts that need no model (tools, hand-off triggers, grounding check, regression cases) are also built as code.
 
 **Start with [`WRITEUP.md`](WRITEUP.md)** (3 pages). It links to the detailed documents below.
 
@@ -19,7 +19,7 @@ The data contains deliberate traps: invalid values, spoofed-looking locations an
 |---|---|---|
 | Part 1 – Read the evidence | `fraudcase.evidence`, `fraudcase.evidence.sql_links` | [`docs/1_evidence_analysis.md`](docs/1_evidence_analysis.md), appendix [`docs/1_appendix.md`](docs/1_appendix.md) |
 | Part 2 – Detection design | `fraudcase.detection` | [`docs/2_detection_design.md`](docs/2_detection_design.md) |
-| Part 3 – AI investigation agent | design only, no code | [`docs/3_agent_design.md`](docs/3_agent_design.md) |
+| Part 3 – AI investigation agent | `fraudcase.agent` (no model needed) | [`docs/3_agent_design.md`](docs/3_agent_design.md) |
 | Own judgment and AI use (Parts 1–2) | – | [`docs/judgment_notes.md`](docs/judgment_notes.md) |
 
 ## Repository structure
@@ -31,7 +31,11 @@ geotech-fraud-case/
 ├── WRITEUP.md                        the answers in 3 pages, linking to docs/
 ├── data/                             raw input, never modified
 │   ├── customers.csv
-│   └── transactions.csv
+│   ├── transactions.csv
+│   └── lookups/                      reference data, one line per entry (edit to cover new rows)
+│       ├── ip_registry.csv           IP blocks: holder, kind, country, VPN / hosting flags, source, date
+│       ├── reference_places.csv      places with time zone and country
+│       └── default_coordinates.csv   default or spoofed points (White House, country centroids)
 ├── src/fraudcase/
 │   ├── __init__.py
 │   ├── evidence/                     Part 1 (python -m fraudcase.evidence)
@@ -39,37 +43,55 @@ geotech-fraud-case/
 │   │   ├── analysis.py               feature table, screening, evidence report
 │   │   ├── data_quality.py           field validation: ERROR (excluded) vs WARNING, row-key check
 │   │   ├── geo.py                    distance, implied speed, place, country and local time
+│   │   ├── lookups.py                ip_intel(ip, as_of) and geo_country(lat, lon) over data/lookups
 │   │   ├── ip_registry.py            IP holder snapshot (RDAP, dated), context only
+│   │   ├── verdicts.py               Part 1 verdicts as data, for Parts 2-3 to measure against
 │   │   ├── sql_links.py              shared device / IP queries on in-memory SQLite
 │   │   └── sql/
 │   │       ├── shared_devices.sql    devices used by more than one customer
 │   │       └── shared_ips.sql        exact IPs used by more than one customer
-│   └── detection/                    Part 2 (python -m fraudcase.detection)
+│   ├── detection/                    Part 2 (python -m fraudcase.detection)
+│   │   ├── __main__.py
+│   │   ├── report.py                 rule metrics, replays, card testing, drain, known-bad, routing, money
+│   │   ├── rule_metrics.py           precision, recall, lift, A-B overlap bounds
+│   │   ├── rules.py                  Rule A and B replay, tier routing, tier-4 go-live check
+│   │   ├── card_testing.py           card testing: early warning + cash-out; cross-account and 24 h variants
+│   │   ├── known_bad.py              devices and IP ranges from confirmed fraud, checked before every tier
+│   │   └── drain.py                  7-day new-device spend and device count vs clean history
+│   └── agent/                        Part 3 (python -m fraudcase.agent 20)
 │       ├── __main__.py
-│       ├── report.py                 rule metrics, Rule A and B replay, card testing, routing
-│       ├── rule_metrics.py           precision, recall, lift, A-B overlap bounds
-│       ├── rules.py                  Rule A and B replay, tier routing, tier-4 go-live check
-│       └── card_testing.py           card-testing signal: early warning + cash-out
+│       ├── tools.py                  the five read-only tools over the Part 1-2 modules
+│       ├── handoff.py                hand-off triggers checked before drafting
+│       ├── claims.py                 claim schema
+│       ├── grounding.py              the eight grounding checks, rendering from passing claims
+│       ├── regression.py             one case per Part 1 verdict, evaluate(summary)
+│       └── fixtures/                 #20 summaries written as claims (original, grounded)
 ├── tests/
+│   ├── conftest.py                   copy data/ and append rows, as for a new transaction
 │   ├── part1/
 │   │   ├── test_data_quality.py
-│   │   └── test_evidence.py          geo, screening, local time, SQL
-│   └── part2/
-│       ├── test_rule_metrics.py
-│       ├── test_rules.py
-│       └── test_card_testing.py
+│   │   ├── test_evidence.py          geo, screening, local time, SQL
+│   │   └── test_lookups.py
+│   ├── part2/
+│   │   ├── test_rule_metrics.py
+│   │   ├── test_rules.py
+│   │   ├── test_card_testing.py
+│   │   ├── test_known_bad.py
+│   │   └── test_drain.py
+│   └── part3/
+│       └── test_agent.py
 ├── docs/
 │   ├── 1_evidence_analysis.md        Part 1: method, data quality, verdicts, connections, freeze
 │   ├── 1_appendix.md                 Part 1: verdict table, local-time table, next steps per can't tell
 │   ├── 2_detection_design.md         Part 2: rule choice, tiers, card-testing signal
-│   ├── 3_agent_design.md             Part 3: summary review, agent flow, tools, grounding, prompt, tests, next steps
+│   ├── 3_agent_design.md             Part 3: summary review, agent flow, tools, grounding (as run), prompt, tests
 │   └── judgment_notes.md             my decisions, trade-offs, where I overrode AI
 ├── output/                           generated by fraudcase.evidence (git-ignored)
 ├── pytest.ini                        sets pythonpath=src
 └── requirements.txt                  pandas, pytest, tzdata
 ```
 
-Part 2 builds on Part 1's feature table (`evidence.analysis.build`). Part 3 is design only; its proposed tools map onto the Part 1–2 modules.
+Part 2 builds on Part 1's feature table (`evidence.analysis.build`). Part 3's tools wrap the Part 1–2 modules; only the model itself is not built.
 
 ## Setup
 
@@ -96,7 +118,7 @@ Writes the full feature table to `output/evidence_features.csv` and prints eight
 5. `baseline_candidate` rows;
 6. place and local time outside the home city (context only);
 7. IP holders from a dated registry snapshot (context only);
-8. lookup coverage: how many rows the hand-built IP and place lookups can judge.
+8. lookup coverage: how many rows the IP and place lookups in `data/lookups/` can judge.
 
 ## Part 1 – SQL links
 
@@ -113,13 +135,27 @@ A `dq_errors` table, built from the same validation rules as the Python code, ke
 python -m fraudcase.detection
 ```
 
-Prints six sections:
+Prints nine sections:
 1. Rule A vs Rule B metrics and overlap bounds;
 2. Rule A replayed on the case data (IP registry country vs GPS country);
-3. Rule B replayed on the case data;
-4. card-testing bursts, with the early-warning point and any cash-out;
-5. tier routing for the case data;
-6. lookup coverage for Rule A.
+3. Rule B replayed on the case data, with the clean-baseline check;
+4. card-testing bursts, with the early-warning point and any cash-out, plus the cross-account and 24-hour variants (shadow);
+5. new-device drain (shadow): where it first trips and what a hold would stop;
+6. the known-bad list, its matches and the weekly check per entry;
+7. tier routing for the case data;
+8. what each signal catches, by count and by fraud VND per flag;
+9. lookup coverage for Rule A.
+
+## Part 3 – Agent (no model, no API key)
+
+```powershell
+python -m fraudcase.agent 20                       # tools, pre-check, grounding check on the original #20 summary
+python -m fraudcase.agent 20 --summary grounded    # the corrected summary: passes, rendered for the analyst
+python -m fraudcase.agent 9                        # a can't-tell row: handed to a human at the pre-check
+python -m fraudcase.agent --regression             # pre-check on every Part 1 verdict
+```
+
+Runs the five read-only tools, the hand-off triggers and, when a summary is given, the grounding check on its claims. A JSON file of claims (`--summary path.json`, same shape as `src/fraudcase/agent/fixtures/`) stands in for the model's draft.
 
 ## Tests
 
@@ -131,9 +167,13 @@ python -m pytest
 |---|---|
 | `part1/test_data_quality.py` | validation rules, duplicate ids; ERROR values never produce distance, speed or links |
 | `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries, White House coordinate warning, IP holders, new rows with a bad time, an unlisted home city, a bad or comma-formatted amount, a duplicate or blank id, or an unknown customer |
+| `part1/test_lookups.py` | `ip_intel` and `geo_country` interfaces, stale-source flag, unknown values never fire Rule A, a new IP / place / default coordinate added as one CSV line, a data folder without lookups |
 | `part2/test_rule_metrics.py` | metrics, overlap bounds, input validation |
-| `part2/test_rules.py` | Rule A and B replay, tier routing (prior-only median), tier-4 go-live criteria |
-| `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data (including ERROR device ids and duplicate ids), empty input |
+| `part2/test_rules.py` | Rule A and B replay, tier routing (prior-only median), tier-4 go-live criteria, one clean baseline (median) shared by Parts 1 and 2 |
+| `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data (including ERROR device ids and duplicate ids), empty input, cross-account and 24-hour variants |
+| `part2/test_known_bad.py` | a repeat charge from the ring's device routes to tier 1, a range alone to tier 2, no hindsight on the case data, expiry, invalid values, noise check, weekly effectiveness |
+| `part2/test_drain.py` | trips at #4 and holds 19.2M, silent on Minh and Lan, no look-ahead, minimum history, invalid rows, shadow vs live routing, signal value by money |
+| `part3/test_agent.py` | tool outputs, the original #20 summary fails exactly 8 claims, the corrected one passes, hand-off triggers on #6, #7, #9, #15 and none on fraud or legit rows, regression cases, a new row end to end |
 
 ## Running on new transactions
 
@@ -145,6 +185,7 @@ Copy-Item -Recurse data data_new
 python -m fraudcase.evidence --data data_new --out output/evidence_features_new.csv
 python -m fraudcase.evidence.sql_links --data data_new
 python -m fraudcase.detection --data data_new
+python -m fraudcase.agent 22 --data data_new
 ```
 
 Things to know:
@@ -152,6 +193,13 @@ Things to know:
 - Invalid values (including a bad time or amount, a malformed device id) are reported as data errors and excluded, rather than crashing the run.
 - A missing, non-integer or duplicated `transaction_id`, or a customer not in `customers.csv`, is a row-key error: the row is reported but never links and never enters the speed check.
 - Amounts may be written with thousands separators (`4,800,000`).
-- An IP outside `evidence.ip_registry.REGISTRY` has no holder; add the block from an RDAP lookup if needed.
+- An IP or a place outside `data_new\lookups\` comes back `unknown` with the reason, and Rule A does not judge the row. To cover it, add one line per CSV and rerun (example: a row in Bangkok on a new IP):
+
+```powershell
+Add-Content data_new\lookups\ip_registry.csv "1.46.0.0/16,<holder from an RDAP lookup>,residential ISP,TH,false,false,RDAP (APNIC),2026-12-06"
+Add-Content data_new\lookups\reference_places.csv '"Bangkok, TH",13.7563,100.5018,Asia/Bangkok,TH'
+python -m fraudcase.detection --data data_new
+```
+- A new default or spoofed coordinate is one line in `data_new\lookups\default_coordinates.csv` (name, latitude, longitude, radius in metres, note).
 - A new customer whose home city is not in `evidence.analysis.HOME_COORDS` is screened with the reason "home city … not in HOME_COORDS". Add the city's coordinates there to get a distance from home.
-- A place not in `geo.REFERENCE_PLACES` gets solar time instead of a time-zone conversion.
+- A place not in `reference_places.csv` gets solar time instead of a time-zone conversion.
