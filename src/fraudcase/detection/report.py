@@ -12,7 +12,7 @@ import pandas as pd
 from fraudcase.detection.card_testing import (STAGE_CASHOUT, card_testing_alerts, find_bursts,
                                               find_cross_account_bursts, find_slow_bursts)
 from fraudcase.detection.drain import MIN_NEW_DEVICES, SPEND_MULTIPLE, add_drain, first_trips
-from fraudcase.detection.known_bad import SEED, add_known_bad, effectiveness
+from fraudcase.detection.known_bad import add_known_bad, effectiveness, load_known_bad
 from fraudcase.evidence.analysis import REPO, build, coverage_lines, tid
 from fraudcase.evidence.verdicts import CANT_TELL, FRAUD, LEGIT, verdict
 from fraudcase.detection.rule_metrics import summary_lines
@@ -28,18 +28,27 @@ def detection_table(df: pd.DataFrame) -> pd.DataFrame:
                            "prior_median_vnd", "amount_vs_prior_median", "rule_b",
                            "rule_b_clean"]]
     a = rule_a_replay(df)[["rule_a", "rule_a_note"]]
-    kb = add_known_bad(df)[["known_bad", "known_bad_reason"]]
+    kb = add_known_bad(df)[["known_bad", "known_bad_status", "known_bad_reason"]]
     dr = add_drain(df)[["new_device_spend_7d", "new_device_count_7d", "drain_baseline_vnd", "drain_flag", "drain_reason"]]
     out = card_testing_alerts(df).join(b).join(a).join(kb).join(dr)
     routes = [
         route_alert(None if pd.isna(r.rule_a) else bool(r.rule_a), r.rule_b, r.card_test_stage,
                     not r.is_usual_device, r.first_at_vendor, r.amount_vs_prior_median,
-                    known_bad=r.known_bad, drain=r.drain_flag)
+                    known_bad=r.known_bad, drain=r.drain_flag, known_bad_status=r.known_bad_status)
         for r in out.itertuples()
     ]
     out["tier"] = pd.array([x.tier for x in routes], dtype="Int64")
     out["tier_action"] = [x.action for x in routes]
+    out["tier_signals"] = ["; ".join(x.signals) for x in routes]
     return out.sort_values("transaction_id").reset_index(drop=True)
+
+
+def _rel(path: str) -> str:
+    p = Path(path)
+    try:
+        return p.resolve().relative_to(REPO).as_posix()
+    except ValueError:
+        return p.as_posix()
 
 
 def report(df: pd.DataFrame) -> str:
@@ -105,20 +114,26 @@ def report(df: pd.DataFrame) -> str:
     if len(also):
         lines.append("  rows that trip it: " + ", ".join(f"#{tid(i)}" for i in also["transaction_id"]))
 
-    lines += ["", "[6] Known-bad list (devices and IP /24 ranges from confirmed fraud; checked before every tier)"]
-    for e in SEED:
+    kb = load_known_bad(df)
+    lines += ["", "[6] Known-bad list (devices and IP /24 ranges from confirmed fraud; pending entries from cases",
+              f"    not confirmed yet go to review only). Source: {_rel(kb.source)}"]
+    for e in kb.entries:
         until = "until removed" if e.review_by is None else f"review by {e.review_by}"
-        lines.append(f"  {e.kind:<8} {e.value:<18} from {e.source_case}; added {e.added}, {until}")
+        lines.append(f"  {e.status:<9} {e.kind:<8} {e.value:<18} from {e.source_case}; added {e.added}, {until}")
+    for e, why in kb.refused:
+        lines.append(f"  REFUSED   {e.kind:<8} {e.value:<18} {why}")
     for r in t[t["known_bad"] != ""].itertuples():
         lines.append(f"  match #{tid(r.transaction_id):<3} {r.customer:<5} {r.time:%m-%d %H:%M} -> {r.known_bad_reason}")
     lines.append("  weekly check, matches per entry against the Part 1 verdicts:")
     for x in effectiveness(df).itertuples():
-        lines.append(f"    {x.value:<18} {x.matches} match(es): {x.fraud} fraud, {x.cant_tell} can't tell,"
+        lines.append(f"    {x.value:<18} ({x.status}) {x.matches} match(es): {x.fraud} fraud, {x.cant_tell} can't tell,"
                      f" {x.legit} legit, {x.unlabelled} not judged")
 
-    lines += ["", "[7] Routing on the case data (Rule A from the replay above; tiers 4 and the drain stay in shadow)"]
+    lines += ["", "[7] Routing on the case data (Rule A from the replay above; tiers 4 and the drain stay in shadow).",
+              "    Tier = queue priority (highest among the signals); action = the strongest among them"]
     for r in t[t["tier"].notna() | t["drain_flag"]].itertuples():
-        also = f"  (also card-test {r.card_test_stage})" if r.card_test_stage and r.tier != 3 else ""
+        others = r.tier_signals.split("; ")[1:] if r.tier_signals else []
+        also = f"  (also {', '.join(others)})" if others else ""
         also += "  (drain shadow: would hold)" if r.drain_flag else ""
         tier = f"tier {r.tier}: {r.tier_action}" if pd.notna(r.tier) else "no tier"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {tier}{also}")
@@ -139,7 +154,8 @@ def signal_masks(t: pd.DataFrame) -> dict[str, pd.Series]:
         "Rule B": t["rule_b"].astype(bool),
         "Card testing": t["card_test_stage"].ne(""),
         "Drain (shadow)": t["drain_flag"].astype(bool),
-        "Known-bad list": t["known_bad"].ne(""),
+        "Known-bad list (confirmed)": t["known_bad"].ne("") & t["known_bad_status"].eq("confirmed"),
+        "Known-bad list (pending)": t["known_bad"].ne("") & t["known_bad_status"].eq("pending"),
         "Review queue (tiers 1-3)": review,
     }
 
@@ -160,11 +176,11 @@ def signal_value(t: pd.DataFrame) -> pd.DataFrame:
 
 def signal_value_lines(t: pd.DataFrame) -> list[str]:
     total = float(t.loc[t["transaction_id"].map(verdict).eq(FRAUD), "amount_vnd"].sum())
-    lines = [f"{'signal':<25} {'flags':>5} {'fraud':>5} {'cant':>5} {'legit':>5} {'fraud VND':>12}"
+    lines = [f"{'signal':<27} {'flags':>5} {'fraud':>5} {'cant':>5} {'legit':>5} {'fraud VND':>12}"
              f" {'share':>6} {'VND/flag':>11}"]
     for x in signal_value(t).itertuples():
         share = x.fraud_vnd / total if total else 0
-        lines.append(f"{x.signal:<25} {x.flags:>5} {x.fraud:>5} {x.cant_tell:>5} {x.legit:>5} {x.fraud_vnd:>12,.0f}"
+        lines.append(f"{x.signal:<27} {x.flags:>5} {x.fraud:>5} {x.cant_tell:>5} {x.legit:>5} {x.fraud_vnd:>12,.0f}"
                      f" {share:>6.0%} {x.fraud_vnd_per_flag:>11,.0f}")
     lines += [f"Fraud verdicts total {total:,.0f} VND. 'cant' = can't tell. A flag is one review slot, so",
               "VND/flag compares signals by money per review as well as by count. Real-time holds also prevent",

@@ -1,0 +1,4 @@
+kind,value,status,source_case,case_customers,added,review_by
+device,A8:20:66:58:8D:41,confirmed,"Lan #20, confirmed fraud; device also on Thao #2, #8",Lan;Thao,2020-09-20,
+ip_range,156.33.242.0/24,confirmed,"Lan #20, confirmed fraud",Lan,2020-09-20,2020-10-20
+ip_range,156.33.241.0/24,pending,"Thao #2, #5, #10: Medium-confidence verdicts, not confirmed",Thao,2020-09-20,2020-10-20

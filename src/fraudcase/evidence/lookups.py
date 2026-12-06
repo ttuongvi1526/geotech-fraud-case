@@ -9,6 +9,7 @@ The implementation here reads a dated snapshot:
   data/lookups/ip_registry.csv          IP blocks from RDAP (holder today, not in 2020)
   data/lookups/reference_places.csv     places with a time zone and country
   data/lookups/default_coordinates.csv  points that devices report by default or when spoofed
+  (data/lookups/known_bad.csv, the known-bad list, is read by detection/known_bad.py)
 
 Both the case data and a copy made for new rows (--data data_new) carry their own lookups
 folder, so a new IP block or place is one line in a CSV, not a code change (README). A data

@@ -226,7 +226,11 @@ class CaseTools:
                               "location_warning_on": [int(i) for i in location_warning_sides(self.df, x)]})
         data = {"card_test": card, "travel_pairs": pairs,
                 "drain": {"flag": bool(r["drain_flag"]), "reason": r["drain_reason"]},
-                "known_bad": {"kind": r["known_bad"], "reason": r["known_bad_reason"]}}
+                "known_bad": {"kind": r["known_bad"], "status": r["known_bad_status"],
+                              "reason": r["known_bad_reason"]},
+                "routing": {"tier": _num(r["tier"]) if pd.notna(r["tier"]) else None,
+                            "action": r["tier_action"],
+                            "signals": [x for x in r["tier_signals"].split("; ") if x]}}
         return self._record("detect_patterns", args, data)
 
 

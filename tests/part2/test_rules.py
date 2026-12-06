@@ -57,7 +57,7 @@ def test_routing_on_case_data_spares_the_traveller():
     from fraudcase.detection.report import detection_table
     t = detection_table(build(REPO / "data")).set_index("transaction_id")["tier"]
     assert sorted(t[t == 4].index) == [2, 4]                            # A + new device + anomaly
-    assert t.loc[10] == 2                                               # known-bad range wins over tier 4
+    assert t.loc[10] == 3                                               # pending known-bad range: review, above tier 4
     assert sorted(t[t == 5].index) == [13, 15]                          # Minh, usual device: shadow log only
 
 
@@ -118,3 +118,24 @@ def test_parts_1_and_2_report_the_same_clean_ratio(data_with):
     pd.testing.assert_series_equal(part1["amount_vs_clean_prior_median"], part2["amount_vs_clean_prior_median"])
     assert part2.loc[25, "amount_vs_clean_prior_median"] == 6.0
     assert bool(part2.loc[25, "rule_b_clean"])                          # 6x the median > 3x (only 3x the mean)
+
+
+def test_action_is_the_strongest_signal_and_tier_the_highest_priority():
+    """#20: Rule B (tier 2, review) and the card-test cash-out (tier 3, block) both fire.
+    It must be blocked, and stay at tier-2 priority in the queue."""
+    r = route_alert(False, True, "cashout", True, True, 56.5)
+    assert r.tier == 2 and r.action == "block and review (card-test cash-out)"
+    assert r.signals == ("card-test cash-out", "Rule B") and r.others == ("Rule B",)
+    # a hold beats a review; a lone signal keeps its own tier and action
+    assert route_alert(False, True, "test_burst", True, True, 9.0).action == "manual review; hold further charges"
+    assert route_alert(False, True, "", True, True, 9.0).action == "manual review"
+
+
+def test_20_is_blocked_in_the_detection_report():
+    from fraudcase.detection.report import detection_table, report
+    from fraudcase.evidence.analysis import REPO, build
+    df = build(REPO / "data")
+    row = detection_table(df).set_index("transaction_id").loc[20]
+    assert row["tier"] == 2 and row["tier_action"] == "block and review (card-test cash-out)"
+    assert row["tier_signals"] == "card-test cash-out; Rule B"
+    assert "#20  Lan   tier 2: block and review (card-test cash-out)  (also Rule B)" in report(df)

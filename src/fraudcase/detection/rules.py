@@ -1,11 +1,17 @@
 """Rule B replay on transaction data, and routing of alerts into review tiers.
 
+Every signal that fires is collected (fired_signals). The row's tier, which sets queue
+priority, is the highest priority among them; its action is the strongest among them
+(block > hold > review > step-up > shadow), chosen independently. Example: #20 fires Rule B
+(tier 2, review) and the card-test cash-out (tier 3, block), so it is blocked at tier 2.
+
 Tiers (highest priority first):
-  1  known-bad device              -> block and review (checked before everything else)
+  1  known-bad device              -> block and review
      A and B                       -> manual review, top of queue
-  2  known-bad IP range alone      -> manual review
+  2  known-bad IP range            -> manual review
      B                             -> manual review
-  3  card-testing burst            -> manual review; real-time hold at early warning
+  3  pending known-bad entry       -> manual review (the source case is not confirmed yet)
+     card-testing burst            -> manual review; real-time hold at early warning
      card-testing cash-out         -> block and review
      new-device drain (drain.py)   -> hold and review, once drain_live; shadow until then
                                       (in shadow it does not change the row's tier)
@@ -85,37 +91,81 @@ def _unknown_note(r) -> str:
     return "; ".join(parts)
 
 
+# Action strength, strongest first. The tier sets queue priority; the action is the strongest
+# among all signals that fired. The two are chosen independently, so a row that is tier 2 by
+# Rule B and also a confirmed card-test cash-out is blocked, and sits at tier 2 in the queue.
+ACTION_STRENGTH = ("block", "hold", "review", "step-up", "shadow")
+
+
+@dataclass(frozen=True)
+class Signal:
+    name: str
+    tier: int
+    action: str
+    strength: str          # one of ACTION_STRENGTH
+
+
 @dataclass(frozen=True)
 class Route:
     tier: int | None
     action: str
+    signals: tuple = ()    # names of every signal that fired, highest priority first
+
+    @property
+    def others(self) -> tuple:
+        """Signals that fired besides the one whose action was taken."""
+        return self.signals[1:] if self.signals else ()
+
+
+def fired_signals(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_device: bool,
+                  first_at_vendor: bool, amount_vs_median: float, tier4_live: bool = False,
+                  known_bad: str = "", drain: bool = False, drain_live: bool = False,
+                  known_bad_status: str = "confirmed") -> list[Signal]:
+    """Every routing signal that fires on one transaction, each with its own tier and action."""
+    out = []
+    pending = known_bad_status == "pending"
+    if known_bad == "device" and not pending:
+        out.append(Signal("known-bad device", 1, "block and review (known-bad device)", "block"))
+    if known_bad == "ip_range" and not pending:
+        out.append(Signal("known-bad IP range", 2, "manual review (known-bad IP range)", "review"))
+    if known_bad and pending:
+        what = "device" if known_bad == "device" else "IP range"
+        out.append(Signal(f"pending known-bad {what}", 3, f"manual review (pending known-bad {what})", "review"))
+    a = bool(rule_a)
+    if a and rule_b:
+        out.append(Signal("Rule A and B", 1, "manual review (priority)", "review"))
+    elif rule_b:
+        out.append(Signal("Rule B", 2, "manual review", "review"))
+    if card_test_stage == "cashout":
+        out.append(Signal("card-test cash-out", 3, "block and review (card-test cash-out)", "block"))
+    elif card_test_stage:
+        out.append(Signal("card-test burst", 3, "manual review; hold further charges", "hold"))
+    if drain and drain_live:
+        out.append(Signal("new-device drain", 3, "hold and review (new-device drain)", "hold"))
+    if a and new_device and (first_at_vendor or amount_vs_median >= TIER4_AMOUNT_VS_MEDIAN):
+        out.append(Signal("tier 4" if tier4_live else "tier 4 (shadow)", 4, "step-up (OTP/3DS)" if tier4_live else "shadow: would step-up",
+                          "step-up" if tier4_live else "shadow"))
+    elif a:
+        out.append(Signal("Rule A", 5, "shadow log", "shadow"))
+    return out
 
 
 def route_alert(rule_a: bool | None, rule_b: bool, card_test_stage: str, new_device: bool,
                 first_at_vendor: bool, amount_vs_median: float, tier4_live: bool = False,
-                known_bad: str = "", drain: bool = False, drain_live: bool = False) -> Route:
-    """Map one transaction's flags to a tier. rule_a=None means Rule A could not be evaluated.
-    known_bad is 'device', 'ip_range' or '' (detection.known_bad); it is checked first."""
-    if known_bad == "device":
-        return Route(1, "block and review (known-bad device)")
-    if known_bad == "ip_range":
-        return Route(2, "manual review (known-bad IP range)")
-    a = bool(rule_a)
-    if a and rule_b:
-        return Route(1, "manual review (priority)")
-    if rule_b:
-        return Route(2, "manual review")
-    if card_test_stage == "cashout":
-        return Route(3, "block and review (card-test cash-out)")
-    if card_test_stage:
-        return Route(3, "manual review; hold further charges")
-    if drain and drain_live:
-        return Route(3, "hold and review (new-device drain)")
-    if a and new_device and (first_at_vendor or amount_vs_median >= TIER4_AMOUNT_VS_MEDIAN):
-        return Route(4, "step-up (OTP/3DS)" if tier4_live else "shadow: would step-up")
-    if a:
-        return Route(5, "shadow log")
-    return Route(None, "none")
+                known_bad: str = "", drain: bool = False, drain_live: bool = False,
+                known_bad_status: str = "confirmed") -> Route:
+    """Route one transaction: the highest queue priority (lowest tier) among the signals that
+    fired, and independently the strongest action among them. rule_a=None means Rule A could
+    not be evaluated. known_bad is 'device', 'ip_range' or '' (detection.known_bad), with
+    known_bad_status 'confirmed' or 'pending'."""
+    sig = fired_signals(rule_a, rule_b, card_test_stage, new_device, first_at_vendor, amount_vs_median,
+                        tier4_live, known_bad, drain, drain_live, known_bad_status)
+    if not sig:
+        return Route(None, "none")
+    tier = min(s.tier for s in sig)
+    top = min(sig, key=lambda s: (ACTION_STRENGTH.index(s.strength), s.tier))
+    names = [top.name] + [s.name for s in sorted(sig, key=lambda s: s.tier) if s is not top]
+    return Route(tier, top.action, tuple(names))
 
 
 def tier4_ready(shadow_days: int, precision: float, daily_volume: float) -> bool:

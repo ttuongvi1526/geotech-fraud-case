@@ -3,8 +3,9 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from fraudcase.detection.known_bad import (DEVICE, IP_RANGE, SEED, add_known_bad, device_entry,
-                                           effectiveness, match, range_entry, range_is_noise)
+from fraudcase.detection.known_bad import (CONFIRMED, DEVICE, IP_RANGE, PENDING, add_known_bad, device_entry,
+                                           effectiveness, load_known_bad, match, range_entry, range_is_noise,
+                                           read_entries)
 from fraudcase.detection.report import detection_table, report
 from fraudcase.detection.rules import route_alert
 from fraudcase.evidence.analysis import REPO, build
@@ -38,28 +39,78 @@ def test_report_shows_the_match(data_with):
 
 
 def test_replay_on_case_data_uses_no_hindsight():
-    """Entries are added on Sep 20: rows before that never match. #10 (Sep 25, 156.33.241.10)
-    is the one case row the list would have caught, and it is a fraud verdict."""
+    """Entries are added on Sep 20: rows before that never match. The confirmed entries catch
+    nothing on the case data; #10 (Sep 25, 156.33.241.10) matches only the pending range, so it
+    goes to review and is not counted as a known-bad hit."""
     t = detection_table(build(REPO / "data")).set_index("transaction_id")
     assert t.index[t["known_bad"] != ""].tolist() == [10]
-    assert t.loc[10, "tier"] == 2
+    assert t.loc[10, "known_bad_status"] == PENDING
+    assert t.loc[10, "tier"] == 3 and t.loc[10, "tier_action"] == "manual review (pending known-bad IP range)"
     assert t.loc[[2, 8, 17, 18, 19, 20], "known_bad"].eq("").all()
 
 
-def test_known_bad_is_checked_before_everything_else():
-    assert route_alert(True, True, "cashout", True, True, 9.0, known_bad="device").tier == 1
-    assert route_alert(True, True, "", True, True, 9.0, known_bad="ip_range").tier == 2
+def test_seed_comes_from_the_csv_and_only_confirmed_cases_are_confirmed():
+    kb = load_known_bad(build(REPO / "data"))
+    assert kb.source.endswith("known_bad.csv") and not kb.refused
+    assert {(e.kind, e.value) for e in kb.confirmed} == {(DEVICE, "A8:20:66:58:8D:41"), (IP_RANGE, "156.33.242.0/24")}
+    pending = [e for e in kb.entries if e.pending]
+    assert [(e.value, e.case_customers) for e in pending] == [("156.33.241.0/24", frozenset({"Thao"}))]
+
+
+def test_noisy_range_is_refused_at_load(data_with):
+    rows = [f"{30 + i},C{i},2020-09-21 10:00,100000,Grab,21.0285,105.8542,156.33.242.{50 + i},00:11:22:33:44:{50 + i}"
+            for i in range(5)]
+    custs = [f"C{i},Hanoi,00:11:22:33:44:{50 + i},synthetic" for i in range(5)]
+    kb = load_known_bad(build(data_with(rows, custs)))
+    assert [e.value for e, _ in kb.refused] == ["156.33.242.0/24"]
+    assert "noise" in kb.refused[0][1]
+    assert "156.33.242.0/24" not in {e.value for e in kb.entries}
+
+
+def test_pending_match_never_outranks_a_confirmed_one(tmp_path):
+    csv = tmp_path / "known_bad.csv"
+    csv.write_text("kind,value,status,source_case,case_customers,added,review_by\n"
+                   "ip_range,10.0.0.0/24,pending,x,X,2020-09-20,\n"
+                   "device,00:11:22:33:44:55,confirmed,y,Y,2020-09-20,\n", encoding="utf-8")
+    entries = read_entries(csv)
+    assert entries[0].review_by == date(2020, 10, 20)               # 30-day default for ranges
+    m = match("00:11:22:33:44:55", "10.0.0.7", pd.Timestamp("2020-09-21"), entries)
+    assert m.kind == DEVICE and m.status == CONFIRMED
+    m = match("AA:BB:CC:DD:EE:FF", "10.0.0.7", pd.Timestamp("2020-09-21"), entries)
+    assert m.status == PENDING and m.describe().startswith("pending known-bad IP range")
+
+
+def test_bad_rows_in_the_csv_are_rejected(tmp_path):
+    csv = tmp_path / "known_bad.csv"
+    for row in ["ip_range,10.0.0.0/16,confirmed,x,X,2020-09-20,", "device,junk,confirmed,x,X,2020-09-20,",
+                "ip_range,10.0.0.0/24,maybe,x,X,2020-09-20,", "asn,1234,confirmed,x,X,2020-09-20,"]:
+        csv.write_text("kind,value,status,source_case,case_customers,added,review_by\n" + row, encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_entries(csv)
+
+
+def test_known_bad_is_routed_with_every_other_signal():
+    r = route_alert(True, True, "cashout", True, True, 9.0, known_bad="device")
+    assert r.tier == 1 and r.action == "block and review (known-bad device)"
+    # A and B keep tier-1 priority; the range adds its signal but cannot lower the priority
+    r = route_alert(True, True, "", True, True, 9.0, known_bad="ip_range")
+    assert r.tier == 1 and "known-bad IP range" in r.signals
     assert route_alert(False, False, "", False, False, 1.0, known_bad="ip_range").tier == 2
     assert route_alert(False, False, "", False, False, 1.0).tier is None
+    pending = route_alert(False, False, "", False, False, 1.0, known_bad="ip_range", known_bad_status="pending")
+    assert pending.tier == 3 and pending.action == "manual review (pending known-bad IP range)"
+
+
+SEED = load_known_bad(build(REPO / "data")).entries
 
 
 def test_device_beats_range_and_entries_expire():
     at = pd.Timestamp("2020-09-21 08:20")
-    assert match("a8:20:66:58:8d:41", "156.33.242.13", at).kind == DEVICE      # case-insensitive device
-    assert match("00:11:22:33:44:55", "156.33.242.13", at).kind == IP_RANGE
-    assert match("00:11:22:33:44:55", "156.33.242.13", pd.Timestamp("2020-10-21")) is None   # range expired
-    assert match("A8:20:66:58:8D:41", "1.2.3.4", pd.Timestamp("2021-06-01")).kind == DEVICE  # device stays
-    assert match("A8:20:66:58:8D:41", "156.33.242.13", pd.Timestamp("2020-09-19 20:50")) is None  # not yet added
+    assert match("a8:20:66:58:8d:41", "156.33.242.13", at, SEED).kind == DEVICE      # case-insensitive device
+    assert match("00:11:22:33:44:55", "156.33.242.13", at, SEED).kind == IP_RANGE
+    assert match("00:11:22:33:44:55", "156.33.242.13", pd.Timestamp("2020-10-21"), SEED) is None   # range expired
+    assert match("A8:20:66:58:8D:41", "1.2.3.4", pd.Timestamp("2021-06-01"), SEED).kind == DEVICE  # device stays
+    assert match("A8:20:66:58:8D:41", "156.33.242.13", pd.Timestamp("2020-09-19 20:50"), SEED) is None  # not yet added
 
 
 @pytest.mark.parametrize("device,ip,t", [
@@ -67,7 +118,7 @@ def test_device_beats_range_and_entries_expire():
     ("A8:20:66:58:8D:41", "1.2.3.4", None),                # no time, no match
 ])
 def test_invalid_values_never_match(device, ip, t):
-    assert match(device, ip, pd.Timestamp(t) if t else pd.NaT) is None
+    assert match(device, ip, pd.Timestamp(t) if t else pd.NaT, SEED) is None
 
 
 def test_invalid_row_key_never_matches(data_with):
@@ -95,6 +146,6 @@ def test_range_seen_on_many_unrelated_customers_is_noise(data_with):
 
 def test_weekly_effectiveness_counts_matches_against_verdicts(data_with):
     eff = effectiveness(build(data_with([REPEAT_ROW]))).set_index("value")
-    assert eff.loc["156.33.241.0/24", ["matches", "fraud"]].tolist() == [1, 1]          # #10
+    assert eff.loc["156.33.241.0/24", ["status", "matches", "fraud"]].tolist() == [PENDING, 1, 1]   # #10
     assert eff.loc["A8:20:66:58:8D:41", ["matches", "unlabelled"]].tolist() == [1, 1]   # the new row
     assert len(eff) == len(SEED)

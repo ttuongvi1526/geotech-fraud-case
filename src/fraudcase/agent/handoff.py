@@ -53,7 +53,8 @@ def precheck(tools: CaseTools, calls: list[ToolResult]) -> Handoff | None:
         shared.remove("IP /24")                      # the same link, counted once
     pattern = by["detect_patterns"].data
     fraud_lines = shared + (["card-testing stage"] if pattern["card_test"]["stage"] else []) \
-        + (["known-bad match"] if pattern["known_bad"]["kind"] else [])
+        + (["known-bad match"] if pattern["known_bad"]["kind"] and pattern["known_bad"]["status"] == "confirmed"
+           else [])
     usual = ctx["profile"]["usual_device"]
     t = tools.t
     on_others = t[(t["device_id"] == usual) & (t["customer"] != me) & t["key_valid"]]
