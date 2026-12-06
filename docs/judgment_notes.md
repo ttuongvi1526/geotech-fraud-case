@@ -1,6 +1,6 @@
 # Judgment notes
 
-This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, how I used and filtered AI output in J10–J11, the four rounds of AI-assisted review and what I took from each in J12, and the trade-offs in the last changes in J13. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
+This file records the positions I took and where they differ from AI-assisted drafts: Part 1 in J1–J7, Part 2 in J8–J9, how I used and filtered AI output in J10–J11, the five rounds of AI-assisted review and what I took from each in J12, and the trade-offs in the last changes in J13. `docs/1_evidence_analysis.md` (with `docs/1_appendix.md`), `docs/2_detection_design.md` and the code in `src/fraudcase/` follow these positions.
 
 ## Part 1 – Judgment calls
 
@@ -131,14 +131,14 @@ I used AI throughout, in three roles. This section lists all of them, so the pan
 | Role | What the AI did | What I did |
 |---|---|---|
 | **Coding assistant** (an AI coding agent in my editor and terminal) | Drafted most of the code and tests in `src/` and `tests/`, first versions of the analysis docs and the write-up, and the commit messages. In the later rounds it also implemented the review's suggested fixes, often close to the wording of the suggested solution | Set the task for each step, chose which suggestions to apply, ran every report and test, and checked each number against the data before keeping it (J10) |
-| **Reviewer** (AI-assisted review reports) | Four rounds of review of the repo against the brief, each with a score, a list of issues and suggested solutions (J12). Rounds 1–2 found bugs and overreaching claims; rounds 3–4 also proposed enhancements, which I built | Re-checked each point against the data or an RDAP lookup before acting; rejected or narrowed some (J12, "What I kept") |
+| **Reviewer** (AI-assisted review reports) | Five rounds of review of the repo against the brief, each with a score, a list of issues and suggested solutions (J12). Rounds 1–2 found bugs and overreaching claims; rounds 3–5 also proposed enhancements, which I built | Re-checked each point against the data or an RDAP lookup before acting; rejected or narrowed some (J12, "What I kept") |
 | **Part 3 critique** | A first review of the #20 summary | Disagreed on two points (below) |
 
-**Where my own judgment is.** The Part 1 verdicts and their confidence, keeping #4, #6, #7, #9 and #15 as `can't tell`, the choice of card testing as the new signal, the combined rule decision (B in the queue, A in shadow) and the Part 3 principles (read-only agent, claims with citations, the human decides). The later structure (the known-bad list, the drain signal, the money table, the coded grounding checker, the wording check and the templated analyst text) came from review suggestions that I accepted and checked; the trade-offs I accept are in J13.
+**Where my own judgment is.** The Part 1 verdicts and their confidence, keeping #4, #6, #7, #9 and #15 as `can't tell`, the choice of card testing as the new signal, the combined rule decision (B in the queue, A in shadow) and the Part 3 principles (read-only agent, claims with citations, the human decides). The later structure (the known-bad list, the drain signal, the money table, the coded grounding checker, the wording check, the templated analyst text, the verdict-consistency check and the routing signals in the completeness check) came from review suggestions that I accepted and checked; the trade-offs I accept are in J13.
 
 **Where I disagreed with the AI.** It wanted to read meaning into the invalid IP of #9 and to label #4 and #6 as fraud based only on Thao's general complaint; I kept all three as `can't tell`. In Part 2 it proposed sending every Rule A flag to automatic OTP. I disagreed, because that would add friction for over a thousand honest customers a day, mostly travellers like Minh, and narrowed Rule A to a conditional, shadow-first tier instead. In Part 3 its first review of the #20 summary accepted "Washington" as a fact and called "known VPN" merely unsourced; after checking the coordinates and the RDAP registry, I treated the location as a likely default point and the IP as a government block, both context only.
 
-### J12. The four review rounds, and what I took from each
+### J12. The five review rounds, and what I took from each
 
 Each round was an AI-assisted review report on the repo; I acted on it in the commits that followed. I re-checked every point against the data or an RDAP lookup before acting on it. The times below are commit times from `git log`.
 
@@ -147,7 +147,8 @@ Each round was an AI-assisted review report on the repo; I acted on it in the co
 | 1 | Dec 5, 19:57–23:46 (21 commits). Fixes to Parts 1–2 until 20:54; Part 3 written and corrected from 21:32 | Parts 1–2: code bugs, missing IP-ownership check, the White House point, Rule A not replayed; Part 3 missing |
 | 2 | Dec 6, 12:44–13:15 (8 commits) | Whole submission: verdicts resting on the Senate range, overreaching claims, an ambiguous prompt rule |
 | 3 | Dec 6, 18:55–19:54 (9 commits) | Whole submission: a repeat attack with no route, write-up length, hard-coded lookups, two baselines; plus suggested enhancements |
-| 4 | the latest commits, after 19:54 on Dec 6 | Whole submission: the grounding check ignored claim wording, routing action, the known-bad seed, thin regression cases; plus a mutation test |
+| 4 | Dec 6, 20:59–21:16 (6 commits) | Whole submission: the grounding check ignored claim wording, routing action, the known-bad seed, thin regression cases; plus a mutation test |
+| 5 | the latest commits, after 21:16 on Dec 6 | Part 3: the grounding check did not test whether the verdict follows from the evidence; the summary did not have to address every routing signal; mixed line endings |
 
 Not in a round: Dec 4 (13 commits, the first versions of Parts 1–2) and Dec 5, 15:40–15:52 (6 commits: regrouping the repo by case part, two doc clarifications and three bug fixes).
 
@@ -199,6 +200,19 @@ Not in a round: Dec 4 (13 commits, the first versions of Parts 1–2) and Dec 5,
 | Suggested enhancement: a mutation test of the checker | Built: 35 one-element changes, all rejected. It found one gap while I built it (a transaction number elsewhere in the same tool output was accepted), which I closed |
 | Suggested enhancements not done: a synthetic month to measure the shadow signals; a sixth tool for the detection signals | Not built. The `detect_patterns` tool now returns the routing (tier, action, signals), which covers part of the second |
 
+**Fifth round**
+
+| Review point | What I did |
+|---|---|
+| The grounding check did not test whether the verdict follows from the evidence: #20's grounded claims under "legit", with "contact the customer", passed every check | Accepted, narrowed in one place. Check 9 works out from the tool outputs which Part 1 lines apply: `fraud` needs a passing claim for line A or D; `legit` is refused when the tools show A or D, and needs the usual device. The review counted the drain as line D; I let the drain and a pending known-bad entry stop a legit verdict but not carry a fraud one, because the drain's precision is unmeasured and the pending range was built from my own Medium verdicts (for #10 it would be circular). The review's probe is now a fixture that must fail |
+| "fraud → needs_human without a reason" was not caught | Accepted. A `needs_human` summary names its reason from a fixed list (the pre-check's five plus "fewer than two grounded lines"), and the analyst reads the reason code. Added a passing `needs_human` fixture for #4 |
+| Suggested: mutations that flip the verdict | Built: 7 flips (#20 to `legit` and to `needs_human`; #21 and #13 to `fraud`). Each also changes the confidence and actions so that only the verdict checks can catch it; 44/44 mutations rejected |
+| Suggested enhancement: the summary should address every routing signal that fired | Built: check 8 reads `detect_patterns.routing.signals`; each needs a passing claim on the field behind it, or a `not_verified` entry naming it |
+| Mixed line endings made the history hard to review | Accepted. A `.gitattributes` with `eol=lf`, renormalized in a commit of its own |
+| Suggested enhancement not done: a synthetic month to measure the shadow signals | Still not built |
+
+What check 9 showed me: the original #20 summary's "fraud" was the right verdict, but none of its claims is the link or the pattern that makes it fraud, so it now fails check 9 as well. It also means #3 and #5, which I call fraud through the 156.33.241.x range, cannot be called fraud by the agent: that range links only to Thao's own #2, a second hop no tool returns, so the case goes to a human (J13).
+
 What I kept:
 - **No verdict changes, two confidence changes.** The IP holders and the White House point weaken location, local time and IP-vs-GPS readings. #2, #8 and #17–20 rest on device `A8:20…`. #3, #5 and #10 rest on the 156.33.241.x range as a tooling fingerprint, so they are Medium.
 - **#4, #6, #7, #9 and #15 stay `can't tell`.** A Comcast business IP shared by #4 and #15 is a reason to ask, not a link to the ring.
@@ -215,6 +229,7 @@ What I kept:
 | One clean baseline | The median of earlier clean rows, used by Part 1 screening, the Rule B check and the drain signal | Rule B itself keeps the brief's definition (mean of all prior transactions), so the replay stays faithful to the rule as given |
 | Card-testing variants | Cross-account and 24-hour versions run in shadow; the 10-minute per-customer rule stays the fast path | Their volume on full traffic is unknown; on the case data they find nothing new |
 | What the analyst reads | Every evidence and context line is written by a template over the cited tool value (`agent/templates.py`); the model's wording is never shown. The checker also compares the wording with the value (every number, IP, device, transaction, date, time and time zone; absolute words such as "never" must agree with the value; "VPN" needs the IP tool to say so) | The rendered text is plainer than a model's. The wording check is strict, so a correct draft that adds a rule parameter ("3 charges in 5 min") is sent back; I prefer a revision to a false sentence with a valid citation |
+| Verdict check (check 9) | The verdict must follow from the tool outputs by the Part 1 rules: `fraud` needs a cited link (line A) or card-testing pattern (line D); `legit` is refused when the tools show either, or the drain, or a pending known-bad entry | It is a floor, not a judge: it does not tell `needs_human` from `fraud` when both are allowed. #3 and #5, `fraud` in Part 1 through an IP range, go to a human, because no tool follows the range to #2; I accept that for Medium verdicts resting on an argument |
 | Grounding check outcomes | Three outcomes, not two: pass, fail, and "moved to context" for a true value that carries a WARNING (Washington) | A summary that relies on a WARNING value still passes, but only as context, and the completeness check asks for the flag to be stated |
 | Hand-off order | Usual device in the cluster is checked before conflict, because it is the more specific reason | An analyst sees one reason, not all of them; the hand-off packet carries the facts for the rest |
 | Lookups | CSV files in `data/lookups/` behind `ip_intel` and `geo_country`, copied with the data folder | A new row still needs a person to add a line until a production feed sits behind the same interface |
