@@ -30,10 +30,11 @@ So A adds almost nothing as a manual queue.
 - it is **silent on #3, #5, #8 and all of Lan's fraud #17–20**, because both the IP (US Senate, CloudFront) and the GPS (the White House) say US. A ring that keeps its proxy and its GPS in one country beats A;
 - it cannot be evaluated on #6 (ocean), #7 (ERROR latitude) and #9 (ERROR IP).
 - The registry country is a coarse proxy: a CDN or VPN exit is registered in one country and used from another. The counts above illustrate the rule's behaviour; they are not a measured precision.
+- The replay only knows the case rows: 9 hand-entered IP blocks and 8 reference places. A new row outside them (an IP in Bangkok, say) reads `n/a (IP not in snapshot; GPS no reference place …)`, and the report's coverage section counts such rows. In production both sides would come from a geolocation database and an IP-intelligence feed.
 
 *Rule B* uses the average of each customer's prior transactions:
 - it fires **only on Lan's #20** (153.6× her prior average). That average includes the card tests #17–19, which pull it *down*. Against her only clean earlier purchase (#16) the ratio is 56.5×, so B fires either way. This is the mirror image of Thao's case: fraud inside the baseline can make B fire more easily as well as less (`rules.rule_b_replay`, `amount_vs_clean_prior_avg`);
-- it misses all of Thao's transactions. Each fraud lifts her average, so no charge exceeds 3× it (ratios 0.8–2.0×);
+- it misses all of Thao's transactions (ratios 0.8–2.0× her running average). The cause is **not** that fraud lifts the average. Against her one clean purchase (#1, 1M) her fraud rows are still only 2.0–3.0×, and B needs *above* 3×: the ring kept every charge at or below 3× a thin, one-row history. A clean baseline would still miss all of them and would fire on #6, #7 and #9, which I left `can't tell` (report section [3], `rule_b_clean`);
 - it misses the card tests #17–19, which are small.
 
 ### 2.1.2 Decision: both rules, in different roles (B in the review queue, A in shadow)
@@ -73,7 +74,7 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 | Weakness | Why it matters | Fix |
 |---|---|---|
 | Tier-4 condition may be mis-set | Too loose and it becomes mass step-up. Too strict and A adds nothing. | Shadow first. Go live only on the measured criteria. Cap the volume. Re-check monthly. |
-| Gradual escalation (Thao) | B's "3× average" moves with the fraud. The replay flags 0 of Thao's 9 suspicious charges. | Compute the average from history before the first anomaly, or use a long-term median. Add a device-churn signal (several new devices in 7 days). |
+| Medium charges on a thin history (Thao) | Every Thao fraud charge stays at or below 3× her single clean purchase, so B flags none of them, with or without a clean baseline (it would flag the undecided #6, #7, #9 instead). | A per-transaction ratio cannot see a drain of medium charges. Add cumulative new-device spend over 7 days against history (Thao: 28.2M in 3 weeks against a 1M history) and a device-churn signal (several new devices in 7 days), and require a minimum history n before trusting a ratio. |
 | No VPN or travel context | A's false positives are mostly travellers. GPS may be IP-derived (Part 1: #6, repeated coordinates). | Collect travel notices and corporate VPN exit IPs. Classify IPs by type. Check how the location field is produced. |
 | Daily volume varies | 250 is an average. A fraud wave can push B past 300. | Rank B by amount × risk. Send overflow to step-up. Keep on-call reviewers. Alert when the queue exceeds 90%. |
 | B is an AND of fixed thresholds | Easy to evade by staying under 3× or buying from usual vendors. | Move toward an additive risk score. Review thresholds regularly. |
@@ -97,7 +98,7 @@ The tiers below show how this works. Neither a single shared queue nor mass card
 
 | Mechanism | Part 1 example | Effect on the metrics |
 |---|---|---|
-| Under-reporting | Lan disputed 1 of her 5 fraud transactions | The "200/day" is a **floor**. Rules catching small fraud look like false-positive machines. |
+| Under-reporting | Lan disputed 1 of her 4 fraud transactions | The "200/day" is a **floor**. Rules catching small fraud look like false-positive machines. |
 | Big-amount bias | Only the 4.8M charge was noticed | Labels favour large charges, so B **looks better than it is**. The rule and the label share a bias. |
 | Vague reports | Thao: "a huge amount", no transactions named | Labelling all over-counts. Labelling none under-counts. |
 | Silence ≠ legit | Minh never complained; #15 remains can't tell | True hits are scored as false positives. |
@@ -181,6 +182,6 @@ Thao's account was drained in 2–5M charges with no test burst, and the signal 
 ## 2.3 Assumptions
 
 - Rule figures are stable daily averages, and their fraud counts are report-based.
-- For the Rule B replay, "average" means the mean of the customer's prior transactions in this dataset (no pre-September history), and "new device" means not the usual device.
+- For the Rule B replay, "average" means the mean of the customer's prior transactions in this dataset (no pre-September history), and "new device" means not the usual device. The clean baseline uses earlier rows on the usual device, in the home city, with no data issue (`evidence.analysis.add_amount_baseline`); it never uses the screening result, so it does not look ahead.
 - Step-up (OTP or 3DS) is available and cheap for tier-4 transactions.
 - For the Rule A replay, "IP country" is the registry country of the IP block (RDAP snapshot of 2026-12-05, i.e. today's holder, which may differ from 2020), and "GPS country" is the country of the nearest reference place. A production geolocation service would be more precise, especially for CDN and VPN exits.
