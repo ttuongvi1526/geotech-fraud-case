@@ -1,6 +1,6 @@
 # Part 3 – Design the AI investigation agent
 
-The model is not built: there is no model or API key. Everything around it is code that runs (`src/fraudcase/agent/`): the five read-only tools, the hand-off pre-check, the claim schema, the grounding check and one regression case per Part 1 verdict. `python -m fraudcase.agent 20` runs them on #20, with the original summary written as claims standing in for the model's draft (§3.4.1). Every fact about #20 comes from the case data and the Part 1–2 outputs (`python -m fraudcase.evidence`, `fraudcase.evidence.sql_links`, `fraudcase.detection`).
+The model is not built: there is no model or API key. Everything around it is code that runs (`src/fraudcase/agent/`): the five read-only tools, the hand-off pre-check, the claim schema, the grounding check, the templates that write what the analyst reads, and one regression case per Part 1 verdict. `python -m fraudcase.agent 20` runs them on #20, with the original summary written as claims standing in for the model's draft (§3.4.1). Every fact about #20 comes from the case data and the Part 1–2 outputs (`python -m fraudcase.evidence`, `fraudcase.evidence.sql_links`, `fraudcase.detection`).
 
 **Design principles.** The agent is **read-only**: it proposes actions and an analyst approves them. Tools gather all facts **before** the model writes anything, and every claim **cites** a tool call. The model does **no maths**. Confidence is **high/medium/low**, never a percentage. Location and local time are **context, not evidence**. When evidence conflicts, data is broken or a check fails, the **human decides**.
 
@@ -200,7 +200,7 @@ The first four triggers and the usual-device trigger run in code before any draf
 | `geo_time` | lat, lon, GMT+7 time, optional previous txn | Place and match distance; local time with its basis; distance, implied speed and band vs the previous txn; **coordinate warnings** (known default points, ocean, invalid) | "8:50 PM local time": returns 09:50 UTC−4 **and** the White House warning, so the time is marked conditional |
 | `lookup_entity_links` | device id, IP or IP /24 | Every account and transaction that used it, with first and last seen times | "Never been seen on any account before": returns Thao #2, #8 and Lan #17–20 |
 | `ip_intel` | IP address, taken from the transaction record, and the transaction date | Holder, kind (residential / datacenter / government / VPN), registry country, source and `as_of` date, ideally a historical record for the transaction date; `unknown` if not covered | "Known VPN address": returns *US Senate, government*. It also blocks the wrong IP, because its input comes from #20's record and the checker compares the two. |
-| `detect_patterns` | customer id, txn id | Card-testing bursts (early warning, cash-out); impossible-travel pairs with the side that breaks the profile, marked `location_warning` when either side is a WARNING point | Missing the card-testing burst; blaming #21 for the travel pair; treating a spoofed point as real travel |
+| `detect_patterns` | customer id, txn id | Card-testing bursts (early warning, cash-out); impossible-travel pairs with the side that breaks the profile, marked `location_warning` when either side is a WARNING point; the known-bad match with its status; the routing (tier, action and every signal that fired) | Missing the card-testing burst; blaming #21 for the travel pair; treating a spoofed point as real travel |
 
 **Every tool follows the same contract**, so the agent cannot quietly fill gaps:
 - it is deterministic and unit-tested;
@@ -234,16 +234,16 @@ entities: {device: "A8:20:66:58:8D:41", accounts: 2}
 source:   {tool: lookup_entity_links, call_id: 3, field: accounts}
 ```
 
-The text the analyst reads is **rendered from the claims that pass**, by a template. The model writes no free prose that could bypass the checker.
+The text the analyst reads is **rendered from the claims that pass**, by a template over the cited tool value (`agent/templates.py`): for the claim above the analyst reads "device A8:20:66:58:8D:41 appears on 2 accounts (Lan, Thao): transactions #2, #17, #18, #19, #8, #20 | source: lookup_entity_links.n_accounts (call 3)". The model's own wording (`claim`) is never shown; it stays in the audit log. So the model writes no prose that could bypass the checker. The checker still reads the wording (checks 2 and 4): a claim whose words disagree with its own value is a confused draft and goes back to the model.
 
 A deterministic checker, running outside the model, applies these rules:
 
 | # | Check | Rule | Level |
 |---|---|---|---|
 | 1 | Citation | Every claim cites a tool call made in this case | claim |
-| 2 | Value match | Every id, IP, device, amount and time equals the cited tool output and the disputed transaction's record | claim |
+| 2 | Value match | The claim's value equals the cited tool output. Its **wording** must agree too: every IP, device id, date, time, time zone and number in the text is in the cited call's output, every transaction number is in the section the claim is about, and a type word (VPN, proxy, hosting) needs a cited `ip_intel` call that says so | claim |
 | 3 | Recompute | A `computed` claim must equal the tool's number; it is never accepted from text | claim |
-| 4 | Absolutes | "never", "known", "always", "history of" need explicit support, e.g. a link count of 0 for "never seen" | claim |
+| 4 | Absolutes | "never", "known", "always", "history of", "unusual" need explicit support, and the value must agree with the word: "never" or "none" needs 0, "history of" needs a count of 2 or more, "known" needs the known-bad list or the IP registry | claim |
 | 5 | Data quality and freshness | A value flagged ERROR cannot be cited. A value flagged WARNING may appear only as `context`, with its warning. A fact whose `as_of` date is far from the transaction date (e.g. a 2026 IP holder for a 2020 transaction) must say so, or move to `not_verified` | claim |
 | 6 | Confidence | `high` needs an infrastructure link or a behaviour pattern plus one more independent line. Percentages are rejected. | summary |
 | 7 | Policy | The action is on the allow-list for the verdict | summary |
@@ -258,7 +258,7 @@ The checker is code (`agent/grounding.py`), and `python -m fraudcase.agent 20` r
 | "Verdict: FRAUD" | – | Pass |
 | "confidence 98%" | 6 | Percentage not allowed |
 | "made in Washington, D.C." | – (5: moved to context) | The value matches `geo_time`, but it carries the WARNING "97 m from the White House", so it is allowed only as `context` |
-| "8:50 PM local time" | 3, 5 | WRONG VALUE: `geo_time` says 09:50 UTC−4, and that value rests on a WARNING location |
+| "8:50 PM local time" | 2, 3, 5 | WRONG VALUE: `geo_time` says 09:50 UTC−4, and that value rests on a WARNING location; the wording's 20:50 is not in the output |
 | "unusual hour for this customer" | 1, 4 | UNSUPPORTED: no citation, and no tool returns an hour-of-day baseline |
 | "never been seen on any account" | 2, 4 | MISMATCH and UNSUPPORTED ABSOLUTE: `lookup_entity_links` returns 6 transactions on 2 accounts |
 | "IP 156.33.242.9" | 2 | MISMATCH: #20's IP is 156.33.242.12 (156.33.242.9 is #8) |
@@ -270,6 +270,10 @@ The checker is code (`agent/grounding.py`), and `python -m fraudcase.agent 20` r
 
 **Result:** 8 of 11 claims fail, exactly the 8 rejected in §3.1.1. The verdict line survives (minus the 98%), and the Washington claim survives only as flagged context. The draft goes back with this error list; if it still fails after 2 revisions, it goes to a human. The summary from §3.1.4, written as claims (`summary_20_grounded.json`), passes every check, and the analyst sees only the text rendered from it (`python -m fraudcase.agent 20 --summary grounded`). `tests/part3/test_agent.py` pins both results.
 
+**Correct values, false wording.** `summary_20_false_wording.json` keeps every cited value of the grounded summary but rewrites two sentences into the original summary's lies: "Device A8:20:66:58:8D:41 has never been seen on any account before" citing `n_accounts = 2`, and "IP 156.33.242.12, a known VPN exit used by this customer for years" citing the IP field. Both fail: "never" contradicts 2 (check 4), and "VPN" has no `ip_intel` call saying VPN (checks 2 and 4). Even if they passed, the analyst would read the templated text, not these sentences.
+
+**Mutation test.** `python -m fraudcase.agent --mutations` changes the grounded #20 summary one element at a time (35 changes: a number, IP, device, transaction number, time, time zone, date, absolute word, type word, extra sentence, citation, value, confidence, verdict, action, completeness) and shows which check rejects each. All 35 are rejected (`tests/part3/test_mutations.py`).
+
 ### 3.4.2 What the check can still miss
 
 | Gap | Example | Mitigation |
@@ -279,7 +283,7 @@ The checker is code (`agent/grounding.py`), and `python -m fraudcase.agent 20` r
 | Wrong or stale source data | An outdated IP snapshot; IP-derived "GPS" | Tools return provenance and dates; an old or uncertain source moves the claim to `not_verified` |
 | Spoofing the data cannot reveal | A ring copies Lan's usual device id and spoofs GPS to Hanoi, so the records look clean | **The agent cannot detect this.** It writes "consistent with the records", never "proved legit"; device fingerprinting and step-up controls live outside the agent |
 | A new default point | Spoofed coordinates at a landmark not on the list | Add a line to `data/lookups/default_coordinates.csv` from analyst feedback; flag coordinates repeated across unrelated customers |
-| Subtle paraphrase | "seen once before" vs "seen on 2 accounts" | Typed entities instead of free-text matching |
+| Subtle paraphrase | "seen once before" vs "seen on 2 accounts": a number word, not a digit, so the wording check does not read it | The analyst reads the templated text, not the paraphrase; typed entities instead of free-text matching |
 | Omissions outside the checklist | A fraud pattern the checklist does not name | Review the checklist using the analyst override log |
 
 ---
@@ -359,7 +363,11 @@ The prompt is only the first line of defence. Every rule that matters is **also 
 
 These cover the three ways an agent goes wrong: hallucinating on an easy case (#20), forcing a verdict on broken data (#9), and misreading a correct flag (#21).
 
-**Regression suite.** `agent/regression.py` holds one case per Part 1 verdict: `fraud` → `fraud`, `legit` → `legit`, `can't tell` → `needs_human`, with where the hand-off must come from (pre-check for #6, #7, #9, #15; the draft for #4) and what a summary must cite or must not say (#20: cite the device link and the burst; never "156.33.242.9", "VPN", "chargeback", "98%" or closing the account). `evaluate(summary, report, case)` scores any summary against its case, so the same suite tests a model once one is plugged in. Today the original #20 summary fails it and the grounded one passes.
+**Regression suite.** `agent/regression.py` holds one case per Part 1 verdict: `fraud` → `fraud`, `legit` → `legit`, `can't tell` → `needs_human`, with where the hand-off must come from (pre-check for #6, #7, #9, #15; the draft for #4) and what a summary must cite or must not say (#20: cite the device link and the burst; never "156.33.242.9", "VPN", "chargeback", "98%" or closing the account). `evaluate(summary, report, case)` scores any summary against its case, so the same suite tests a model once one is plugged in.
+
+`python -m fraudcase.agent --regression` prints two counts, so the coverage is visible:
+- **Pre-check: 21/21 cases.** Every Part 1 verdict, checked only for whether the hand-off comes at the right place.
+- **Grounding check: 6/6 summaries on 4 transactions.** Claims fixtures in `agent/fixtures/`, each marked `pass` or `reject`: #20 original (reject), #20 grounded (pass), #20 false wording (reject), #21 legit with the travel-pair warning (pass), #13 Minh's Tokyo trip (pass), and a wrong summary for the `can't tell` #4 (reject: high confidence on profile deviation alone, and an invented link to #2 and #8). The other 17 rows have no claims fixture yet: the grounding check is not tested on them.
 
 ### 3.6.2 Two measures to track
 
@@ -387,8 +395,8 @@ It moves on only while both measures stay on target, and goes back to shadow if 
 
 ## 3.7 What I would do next
 
-Done in code: the grounding checker over the claim schema, run first on the original #20 summary; the five tools over the Part 1–2 modules; the hand-off pre-check; one regression case per Part 1 verdict. Next:
+Done in code: the grounding checker over the claim schema, including the wording check and the templated text the analyst reads; the five tools over the Part 1–2 modules; the hand-off pre-check; one regression case per Part 1 verdict; claims fixtures for #20, #21, #13 and #4; a mutation test of the checker. Next:
 
-1. Plug a model into the claim schema in shadow, and run the regression suite on its drafts, including perturbed variants (swap #20's IP, drop #21, add a new customer on device `A8:20…`).
+1. Plug a model into the claim schema in shadow, and run the regression suite on its drafts, including perturbed variants (swap #20's IP, drop #21, add a new customer on device `A8:20…`). Write claims fixtures for the remaining rows, so the grounding count covers all 21.
 2. Replace the snapshot lookups behind `ip_intel` and `geo_country` (`evidence/lookups.py`): a live IP-intelligence source that labels VPN, hosting and residential addresses and keeps historical records, and a geolocation and reverse-geocoding service. Until then both return `unknown` for a new IP or place, and that is a reason for `needs_human`, not a guess.
 3. Measure the handoff and override rates in shadow before any analyst relies on the agent.

@@ -35,7 +35,8 @@ geotech-fraud-case/
 │   └── lookups/                      reference data, one line per entry (edit to cover new rows)
 │       ├── ip_registry.csv           IP blocks: holder, kind, country, VPN / hosting flags, source, date
 │       ├── reference_places.csv      places with time zone and country
-│       └── default_coordinates.csv   default or spoofed points (White House, country centroids)
+│       ├── default_coordinates.csv   default or spoofed points (White House, country centroids)
+│       └── known_bad.csv             known-bad devices and IP ranges: status, source case, dates
 ├── src/fraudcase/
 │   ├── __init__.py
 │   ├── evidence/                     Part 1 (python -m fraudcase.evidence)
@@ -54,18 +55,20 @@ geotech-fraud-case/
 │   │   ├── __main__.py
 │   │   ├── report.py                 rule metrics, replays, card testing, drain, known-bad, routing, money
 │   │   ├── rule_metrics.py           precision, recall, lift, A-B overlap bounds
-│   │   ├── rules.py                  Rule A and B replay, tier routing, tier-4 go-live check
+│   │   ├── rules.py                  Rule A and B replay, routing (priority and strongest action), tier-4 go-live
 │   │   ├── card_testing.py           card testing: early warning + cash-out; cross-account and 24 h variants
-│   │   ├── known_bad.py              devices and IP ranges from confirmed fraud, checked before every tier
+│   │   ├── known_bad.py              known-bad devices and IP ranges, loaded from data/lookups/known_bad.csv
 │   │   └── drain.py                  7-day new-device spend and device count vs clean history
 │   └── agent/                        Part 3 (python -m fraudcase.agent 20)
 │       ├── __main__.py
 │       ├── tools.py                  the five read-only tools over the Part 1-2 modules
 │       ├── handoff.py                hand-off triggers checked before drafting
 │       ├── claims.py                 claim schema
-│       ├── grounding.py              the eight grounding checks, rendering from passing claims
-│       ├── regression.py             one case per Part 1 verdict, evaluate(summary)
-│       └── fixtures/                 #20 summaries written as claims (original, grounded)
+│       ├── grounding.py              the eight grounding checks (values and wording), rendering
+│       ├── templates.py              the analyst's text, written from tool values, never the model's wording
+│       ├── regression.py             one case per Part 1 verdict, evaluate(summary), fixture cases
+│       ├── mutations.py              mutation test of the grounding check
+│       └── fixtures/                 summaries written as claims: #20 (3), #21, #13, #4
 ├── tests/
 │   ├── conftest.py                   copy data/ and append rows, as for a new transaction
 │   ├── part1/
@@ -141,8 +144,8 @@ Prints nine sections:
 3. Rule B replayed on the case data, with the clean-baseline check;
 4. card-testing bursts, with the early-warning point and any cash-out, plus the cross-account and 24-hour variants (shadow);
 5. new-device drain (shadow): where it first trips and what a hold would stop;
-6. the known-bad list, its matches and the weekly check per entry;
-7. tier routing for the case data;
+6. the known-bad list (confirmed and pending entries, any range refused as noise), its matches and the weekly check per entry;
+7. routing for the case data: the queue priority and the strongest action among the signals that fired, naming every signal;
 8. what each signal catches, by count and by fraud VND per flag;
 9. lookup coverage for Rule A.
 
@@ -152,10 +155,12 @@ Prints nine sections:
 python -m fraudcase.agent 20                       # tools, pre-check, grounding check on the original #20 summary
 python -m fraudcase.agent 20 --summary grounded    # the corrected summary: passes, rendered for the analyst
 python -m fraudcase.agent 9                        # a can't-tell row: handed to a human at the pre-check
-python -m fraudcase.agent --regression             # pre-check on every Part 1 verdict
+python -m fraudcase.agent 21                       # a legit row with its claims fixture: passes, rendered
+python -m fraudcase.agent --regression             # pre-check on every verdict + grounding check on every fixture
+python -m fraudcase.agent --mutations              # change the #20 summary one element at a time: all rejected
 ```
 
-Runs the five read-only tools, the hand-off triggers and, when a summary is given, the grounding check on its claims. A JSON file of claims (`--summary path.json`, same shape as `src/fraudcase/agent/fixtures/`) stands in for the model's draft.
+Runs the five read-only tools, the hand-off triggers and, when a summary is given, the grounding check on its claims. A JSON file of claims (`--summary path.json`, same shape as `src/fraudcase/agent/fixtures/`) stands in for the model's draft. The analyst's text is written from the tool values by templates; the model's wording is checked against the values but never shown.
 
 ## Tests
 
@@ -169,11 +174,12 @@ python -m pytest
 | `part1/test_evidence.py` | distance and speed, screening, place and local time, SQL queries, White House coordinate warning, IP holders, new rows with a bad time, an unlisted home city, a bad or comma-formatted amount, a duplicate or blank id, or an unknown customer |
 | `part1/test_lookups.py` | `ip_intel` and `geo_country` interfaces, stale-source flag, unknown values never fire Rule A, a new IP / place / default coordinate added as one CSV line, a data folder without lookups |
 | `part2/test_rule_metrics.py` | metrics, overlap bounds, input validation |
-| `part2/test_rules.py` | Rule A and B replay, tier routing (prior-only median), tier-4 go-live criteria, one clean baseline (median) shared by Parts 1 and 2 |
+| `part2/test_rules.py` | Rule A and B replay, tier routing (prior-only median), #20 blocked at tier-2 priority (strongest action, highest priority), tier-4 go-live criteria, one clean baseline (median) shared by Parts 1 and 2 |
 | `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data (including ERROR device ids and duplicate ids), empty input, cross-account and 24-hour variants |
-| `part2/test_known_bad.py` | a repeat charge from the ring's device routes to tier 1, a range alone to tier 2, no hindsight on the case data, expiry, invalid values, noise check, weekly effectiveness |
+| `part2/test_known_bad.py` | a repeat charge from the ring's device routes to tier 1, a range alone to tier 2, a pending entry to review only, the seed read from CSV with only #20 confirmed, a noisy range refused at load, bad CSV rows rejected, no hindsight, expiry, invalid values, weekly effectiveness |
 | `part2/test_drain.py` | trips at #4 and holds 19.2M, silent on Minh and Lan, no look-ahead, minimum history, invalid rows, shadow vs live routing, signal value by money |
-| `part3/test_agent.py` | tool outputs, the original #20 summary fails exactly 8 claims, the corrected one passes, hand-off triggers on #6, #7, #9, #15 and none on fraud or legit rows, regression cases, a new row end to end |
+| `part3/test_agent.py` | tool outputs, the original #20 summary fails exactly 8 claims, the corrected one passes and renders without the model's wording, false wording with correct values is rejected, absolutes must agree with the value, #21 and #13 fixtures pass, a wrong #4 summary is rejected, hand-off triggers on #6, #7, #9, #15 and none on fraud or legit rows, a new row end to end |
+| `part3/test_mutations.py` | 35 single-element changes to the passing #20 summary, every one rejected, wording changes by the wording check |
 
 ## Running on new transactions
 
