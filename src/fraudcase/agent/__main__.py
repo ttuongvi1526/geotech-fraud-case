@@ -3,7 +3,9 @@
     python -m fraudcase.agent 20                       # tools, pre-check, original #20 summary
     python -m fraudcase.agent 20 --summary grounded    # the summary #20 should get
     python -m fraudcase.agent 9                        # tools and pre-check only
-    python -m fraudcase.agent --regression             # pre-check on every Part 1 verdict
+    python -m fraudcase.agent --regression             # pre-check on every Part 1 verdict, and
+                                                       # the grounding check on every claims fixture
+    python -m fraudcase.agent --mutations              # mutation test of the grounding check
     python -m fraudcase.agent 22 --data data_new       # a new row
 
 It runs the five read-only tools (the fixed first pass), the hand-off pre-check, and, when a
@@ -19,7 +21,8 @@ from pathlib import Path
 from fraudcase.agent.claims import FIXTURES, load_summary
 from fraudcase.agent.grounding import CONTEXT, FAIL, check_summary, render
 from fraudcase.agent.handoff import precheck
-from fraudcase.agent.regression import cases, evaluate
+from fraudcase.agent.mutations import mutation_lines, run_mutations
+from fraudcase.agent.regression import cases, evaluate, grounding_cases
 from fraudcase.agent.tools import CaseTools, first_pass
 from fraudcase.evidence.analysis import REPO
 
@@ -49,8 +52,8 @@ def run(txn_id: int, data_dir: Path, summary: str | None) -> str:
     lines += ["", "[2] Pre-check (hand-off triggers in code, before any drafting)"]
     lines.append(f"  needs_human: {h.reason} ({h.detail})" if h else "  no trigger: the model may draft")
 
-    name = summary or (f"summary_{txn_id}_original" if (FIXTURES / f"summary_{txn_id}_original.json").exists()
-                       else None)
+    name = summary or next((f"summary_{txn_id}_{k}" for k in ("original", "grounded")
+                            if (FIXTURES / f"summary_{txn_id}_{k}.json").exists()), None)
     if name is None:
         lines += ["", "[3] Grounding check: no summary for this transaction (pass --summary FILE)"]
         return "\n".join(lines)
@@ -101,7 +104,17 @@ def regression(data_dir: Path) -> str:
                 None: "model drafts"}[c.handoff]
         lines.append(f"  {'ok ' if ok else 'BAD'} #{c.txn_id:<3} Part 1 {c.part1_verdict:<10} -> expect {c.expected:<11}"
                      f" {note:<36} pre-check: {got}")
-    lines.append(f"\n{len(cases()) - bad}/{len(cases())} cases behave as expected at the pre-check")
+    n_pre = len(cases()) - bad
+    lines += ["", "Grounding check on every claims fixture (agent/fixtures)"]
+    g = grounding_cases(tools)
+    for r in g:
+        got = "passes" if r.passed_check else "rejected"
+        lines.append(f"  {'ok ' if r.ok else 'BAD'} #{r.txn_id:<3} {r.name:<28} expect {r.expect:<7} -> {got}"
+                     + (f"  ({'; '.join(r.problems)})" if r.problems and r.expect == "pass" else ""))
+    n_g = sum(r.ok for r in g)
+    lines += ["", f"Pre-check:       {n_pre}/{len(cases())} cases behave as expected",
+              f"Grounding check: {n_g}/{len(g)} summaries behave as expected"
+              f" ({len({r.txn_id for r in g})} transactions have claims fixtures)"]
     return "\n".join(lines)
 
 
@@ -111,8 +124,12 @@ def main(argv=None) -> None:
     ap.add_argument("txn", nargs="?", type=int, help="transaction id")
     ap.add_argument("--data", type=Path, default=REPO / "data")
     ap.add_argument("--summary", help="original | grounded | fixture name | path to a claims JSON file")
-    ap.add_argument("--regression", action="store_true", help="run the pre-check on every Part 1 verdict")
+    ap.add_argument("--regression", action="store_true", help="pre-check on every Part 1 verdict, grounding check on every fixture")
+    ap.add_argument("--mutations", action="store_true", help="mutation test of the grounding check on #20")
     args = ap.parse_args(argv)
+    if args.mutations:
+        print("\n".join(mutation_lines(run_mutations(CaseTools(args.data)))))
+        return
     if args.regression:
         print(regression(args.data))
         return

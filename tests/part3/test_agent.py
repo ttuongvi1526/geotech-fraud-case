@@ -63,7 +63,7 @@ def test_missing_transaction_is_a_tool_failure_and_a_handoff(tools):
 def test_original_20_summary_fails_exactly_the_eight_rejected_claims(tools):
     rep = check_summary(load_summary("summary_20_original"), _calls(tools, 20))
     failed = {r.claim.id: r.failed for r in rep.failing}
-    assert failed == {"c2": [6], "c4": [3, 5], "c5": [1, 4], "c6": [2, 4], "c7": [2],
+    assert failed == {"c2": [6], "c4": [2, 3, 5], "c5": [1, 4], "c6": [2, 4], "c7": [2],
                       "c8": [1, 2, 4], "c9": [1, 2, 4], "c11": [7]}
     status = {r.claim.id: r.status for r in rep.claims}
     assert status["c3"] == CONTEXT                       # Washington: only as "the record says"
@@ -78,6 +78,12 @@ def test_grounded_20_summary_passes_and_renders(tools):
     assert rep.passed, [(r.claim.id, r.notes) for r in rep.failing] + rep.summary_notes
     text = render(s, rep)
     assert "verdict: fraud" in text and "156.33.242.12" in text and "close" not in text
+    # every line is written from the tool value, never the model's wording
+    for c in s.claims:
+        if c.kind in ("evidence", "context"):
+            assert c.text not in text, c.id
+    assert "confirm with Lan" not in text and "confirm with the customer, then refund" in text
+    assert "appears on 2 accounts (Lan, Thao)" in text
     with pytest.raises(ValueError):
         render(load_summary("summary_20_original"), check_summary(load_summary("summary_20_original"),
                                                                   _calls(tools, 20)))
@@ -170,4 +176,84 @@ def test_cli_output(tools):
     text = run(20, REPO / "data", None)
     assert "Result: 8 of 11 claims fail, 1 moved to context, summary checks [8] fail" in text
     assert "[4] Rendered" in run(20, REPO / "data", "grounded")
-    assert "21/21 cases behave as expected" in regression(REPO / "data")
+    text = regression(REPO / "data")
+    assert "Pre-check:       21/21 cases behave as expected" in text
+    assert "Grounding check: 6/6 summaries behave as expected (4 transactions have claims fixtures)" in text
+    assert "[4] Rendered" in run(21, REPO / "data", None)            # the #21 fixture is picked up
+
+
+# ---------------------------------------------------------------- wording (the analyst never reads it)
+
+def _with(tools, txn, claims):
+    return check_summary(Summary(txn, claims, not_verified=["x"]), _calls(tools, txn))
+
+
+def test_never_with_a_matching_nonzero_value_fails(tools):
+    """The original summary's lie, now with a valid citation: the value matches, the word doesn't."""
+    c = Claim("p1", "evidence", "Device A8:20:66:58:8D:41 has never been seen on any account before", 2,
+              "lookup_entity_links.n_accounts", 3, "entity_link")
+    r = _with(tools, 20, [c]).claims[0]
+    assert r.status == FAIL and r.failed == [4] and "ABSOLUTE CONTRADICTED" in r.notes[0]
+
+
+def test_vpn_wording_on_an_ip_citation_fails(tools):
+    c = Claim("p2", "evidence", "IP 156.33.242.12, a known VPN exit used by this customer for years", "156.33.242.12",
+              "get_transaction_context.transaction.ip_address", 1, "value")
+    r = _with(tools, 20, [c]).claims[0]
+    assert r.status == FAIL and 2 in r.failed and 4 in r.failed
+    assert any("'VPN' needs a cited ip_intel call" in n for n in r.notes)
+
+
+def test_false_wording_fixture_is_rejected_and_never_rendered(tools):
+    s = load_summary("summary_20_false_wording")
+    rep = check_summary(s, _calls(tools, 20))
+    assert {r.claim.id for r in rep.failing} == {"g3", "g6b"} and not rep.passed
+    with pytest.raises(ValueError):
+        render(s, rep)
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("device A8:20:66:58:8D:41 used on 2 accounts (Thao #2, #8; Lan #17-20)", True),
+    ("device A8:20:66:58:8D:41 used on 2 accounts (Thao #2, #9)", False),        # #9 not in the output
+    ("device A8:20:66:58:8D:41 used on 2 accounts since 2020-09-01", False),     # date not in the output
+    ("device A8:20:66:58:8D:41 used on 2 accounts, first at 07:15", False),      # time not in the output
+    ("device A8:20:66:58:8D:41 used on 2 accounts, first seen 2020-09-05 20:40", True),
+])
+def test_wording_tokens_must_be_in_the_cited_output(tools, text, ok):
+    c = Claim("w", "evidence", text, 2, "lookup_entity_links.n_accounts", 3, "entity_link")
+    assert (_with(tools, 20, [c]).claims[0].status == PASS) is ok
+
+
+def test_absolutes_must_agree_with_the_value(tools):
+    none = Claim("n", "evidence", "no prior disputes: none", 0, "get_transaction_context.prior_disputes", 1, "value")
+    hist = Claim("h", "evidence", "a history of disputes", 0, "get_transaction_context.prior_disputes", 1, "value")
+    unusual = Claim("u", "evidence", "an unusual device", False, "get_transaction_context.is_usual_device", 1, "value")
+    res = {r.claim.id: r.status for r in _with(tools, 20, [none, hist, unusual]).claims}
+    assert res == {"n": PASS, "h": FAIL, "u": PASS}
+
+
+# ---------------------------------------------------------------- more claims fixtures
+
+@pytest.mark.parametrize("name,txn", [("summary_21_grounded", 21), ("summary_13_grounded", 13)])
+def test_legit_fixtures_pass_their_case(tools, name, txn):
+    s = load_summary(name)
+    rep = check_summary(s, _calls(tools, txn))
+    case = next(c for c in cases() if c.txn_id == txn)
+    assert s.verdict == "legit" and evaluate(s, rep, case) == []
+    assert "verdict: legit" in render(s, rep)
+
+
+def test_wrong_summary_for_a_cant_tell_row_is_rejected(tools):
+    s = load_summary("summary_4_wrong")
+    rep = check_summary(s, _calls(tools, 4))
+    failed = {r.claim.id: r.failed for r in rep.failing}
+    assert failed == {"w2": [6], "w4": [2]}                 # high confidence; invented link to #2, #8
+    case = next(c for c in cases() if c.txn_id == 4)
+    assert any("expected 'needs_human'" in p for p in evaluate(s, rep, case))
+
+
+def test_every_fixture_behaves_as_it_says(tools):
+    from fraudcase.agent.regression import grounding_cases
+    res = grounding_cases(tools)
+    assert len(res) == 6 and all(r.ok for r in res), [(r.name, r.problems) for r in res if not r.ok]
+    assert {r.name: r.expect for r in res}["summary_20_original"] == "reject"

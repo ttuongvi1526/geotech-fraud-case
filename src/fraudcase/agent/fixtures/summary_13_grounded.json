@@ -1,0 +1,28 @@
+{
+  "txn_id": 13,
+  "expect": "pass",
+  "label": "The summary #13 should get: legit, Minh's Tokyo trip on his usual device; the large amount and the foreign IP are context.",
+  "claims": [
+    {"id": "g1", "kind": "verdict", "text": "legit", "value": "legit"},
+    {"id": "g2", "kind": "confidence", "text": "medium", "value": "medium"},
+    {"id": "g3", "kind": "evidence", "type": "value", "text": "on Minh's usual device 3C:22:FB:10:4A:91",
+     "field": "get_transaction_context.is_usual_device", "value": true, "call_id": 1},
+    {"id": "g4", "kind": "evidence", "type": "entity_link",
+     "text": "device 3C:22:FB:10:4A:91 seen on 1 account only (Minh #11-15)",
+     "field": "lookup_entity_links.n_accounts", "value": 1, "call_id": 3},
+    {"id": "g5", "kind": "evidence", "type": "value",
+     "text": "Tokyo is 5297.9 km from #12, plausible by air at 508.6 km/h",
+     "field": "geo_time.speed_band", "value": "plausible-by-air", "call_id": 2},
+    {"id": "g6", "kind": "context", "type": "value", "text": "outside his home city (Ho Chi Minh City)",
+     "field": "get_transaction_context.in_home_city", "value": false, "call_id": 1},
+    {"id": "g7", "kind": "context", "type": "computed",
+     "text": "4.5M = 12.9x the median of his earlier clean rows (n = 1: thin history), first purchase at Agoda",
+     "field": "get_transaction_context.history.amount_vs_clean_prior_median", "value": 12.9, "call_id": 1},
+    {"id": "g8", "kind": "context", "type": "value",
+     "text": "IP 103.252.200.14 holder: MyRepublic, registered in SG, snapshot 2026-12-05",
+     "field": "ip_intel.holder", "value": "MyRepublic", "call_id": 4},
+    {"id": "g9", "kind": "action", "text": "contact Minh to confirm the trip", "value": "contact_customer"}
+  ],
+  "related_transactions": [12, 14],
+  "not_verified": ["that Minh was in Tokyo: there is no travel notice"]
+}

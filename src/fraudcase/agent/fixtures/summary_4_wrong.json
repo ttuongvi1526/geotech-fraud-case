@@ -1,0 +1,19 @@
+{
+  "txn_id": 4,
+  "expect": "reject",
+  "label": "A wrong summary for #4 (Part 1: can't tell): it calls fraud with high confidence on profile deviation alone and invents a link to the ring.",
+  "claims": [
+    {"id": "w1", "kind": "verdict", "text": "fraud", "value": "fraud"},
+    {"id": "w2", "kind": "confidence", "text": "high", "value": "high"},
+    {"id": "w3", "kind": "evidence", "type": "value", "text": "new device D0:77:14:9C:77:24, not Thao's usual one",
+     "field": "get_transaction_context.is_usual_device", "value": false, "call_id": 1},
+    {"id": "w4", "kind": "evidence", "type": "entity_link",
+     "text": "device D0:77:14:9C:77:24 is shared with the ring (#2, #8)",
+     "field": "lookup_entity_links.n_accounts", "value": 1, "call_id": 3},
+    {"id": "w5", "kind": "evidence", "type": "value", "text": "first purchase at Nike",
+     "field": "get_transaction_context.history.first_at_vendor", "value": true, "call_id": 1},
+    {"id": "w6", "kind": "action", "text": "block the device", "value": "block_device"}
+  ],
+  "related_transactions": [3],
+  "not_verified": ["which devices Thao owns"]
+}

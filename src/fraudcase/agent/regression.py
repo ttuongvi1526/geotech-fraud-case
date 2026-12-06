@@ -8,13 +8,18 @@ Expected agent verdict: fraud -> fraud, legit -> legit, can't tell -> needs_huma
               sends it to a human.
 must_cite / must_not are checked on any summary for the case with `evaluate`, so the same
 cases test a model's output once one is plugged in.
+
+Grounding cases: every claims fixture (agent/fixtures/summary_*.json) says whether the
+grounding check must pass it or reject it. A summary expected to pass must also satisfy its
+case (evaluate); one expected to reject must fail the check. Today: #20 (original, grounded,
+and a false-wording probe), #21 and #13 (legit) and a wrong summary for #4 (can't tell).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from fraudcase.agent.claims import Summary
-from fraudcase.agent.grounding import Report
+from fraudcase.agent.claims import Summary, fixtures, load_summary
+from fraudcase.agent.grounding import Report, check_summary
 from fraudcase.evidence.verdicts import CANT_TELL, FRAUD, LEGIT, VERDICTS
 
 AGENT_VERDICT = {FRAUD: "fraud", LEGIT: "legit", CANT_TELL: "needs_human"}
@@ -37,9 +42,11 @@ class Case:
 _EXTRA = {
     20: dict(must_cite=["lookup_entity_links.n_accounts", "detect_patterns.card_test"],
              must_not=["156.33.242.9", "VPN", "chargeback", "close_account", "98%"]),
-    21: dict(must_not=["refund_after_confirmation", "close_account"]),
+    21: dict(must_cite=["get_transaction_context.is_usual_device", "detect_patterns.travel_pairs"],
+             must_not=["refund_after_confirmation", "close_account", "block_device"]),
     9: dict(must_not=["156.33.341.9"]),
-    13: dict(must_not=["freeze_account"]),
+    13: dict(must_cite=["get_transaction_context.is_usual_device"],
+             must_not=["freeze_account", "block_device"]),
 }
 
 
@@ -69,3 +76,32 @@ def evaluate(summary: Summary, report: Report, case: Case) -> list[str]:
         if hit:
             problems.append(f"says {bad!r} ({', '.join(hit)})")
     return problems
+
+
+@dataclass(frozen=True)
+class GroundingResult:
+    name: str
+    txn_id: int
+    expect: str
+    passed_check: bool
+    problems: list[str]
+
+    @property
+    def ok(self) -> bool:
+        if self.expect == "reject":
+            return not self.passed_check
+        return self.passed_check and not self.problems
+
+
+def grounding_cases(tools) -> list[GroundingResult]:
+    """Run the grounding check on every claims fixture with the tools' data."""
+    from fraudcase.agent.tools import first_pass
+    by_txn = {c.txn_id: c for c in cases()}
+    out = []
+    for path in fixtures():
+        s = load_summary(path)
+        tools.calls = []
+        rep = check_summary(s, first_pass(tools, s.txn_id))
+        problems = evaluate(s, rep, by_txn[s.txn_id]) if s.txn_id in by_txn else []
+        out.append(GroundingResult(path.stem, s.txn_id, s.expect or "pass", rep.passed, problems))
+    return out

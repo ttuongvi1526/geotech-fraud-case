@@ -1,0 +1,27 @@
+{
+  "txn_id": 21,
+  "expect": "pass",
+  "label": "The summary #21 should get: legit, with the #20 -> #21 travel flag explained as a location problem on #20.",
+  "claims": [
+    {"id": "g1", "kind": "verdict", "text": "legit", "value": "legit"},
+    {"id": "g2", "kind": "confidence", "text": "high", "value": "high"},
+    {"id": "g3", "kind": "evidence", "type": "value", "text": "on Lan's usual device D8:BB:2C:71:0E:5A",
+     "field": "get_transaction_context.is_usual_device", "value": true, "call_id": 1},
+    {"id": "g4", "kind": "evidence", "type": "value", "text": "in her home city, Hanoi",
+     "field": "get_transaction_context.in_home_city", "value": true, "call_id": 1},
+    {"id": "g5", "kind": "evidence", "type": "entity_link",
+     "text": "device D8:BB:2C:71:0E:5A seen on 1 account only (Lan #16, #21)",
+     "field": "lookup_entity_links.n_accounts", "value": 1, "call_id": 3},
+    {"id": "g6", "kind": "evidence", "type": "computed", "text": "55k = 0.6x the median of her earlier clean rows",
+     "field": "get_transaction_context.history.amount_vs_clean_prior_median", "value": 0.6, "call_id": 1},
+    {"id": "g7", "kind": "context", "type": "value",
+     "text": "#20 -> #21 at 1168.9 km/h is flagged, but the location WARNING is on #20: a location inconsistency, not travel",
+     "field": "detect_patterns.travel_pairs.0.location_warning_on", "value": [20], "call_id": 5},
+    {"id": "g8", "kind": "context", "type": "value",
+     "text": "IP 14.162.5.77 holder: VNPT (residential ISP), snapshot 2026-12-05",
+     "field": "ip_intel.holder", "value": "VNPT", "call_id": 4},
+    {"id": "g9", "kind": "action", "text": "contact Lan to confirm, as part of the #20 case", "value": "contact_customer"}
+  ],
+  "related_transactions": [20],
+  "not_verified": ["whether the phone left Lan's hands on Sep 19"]
+}

@@ -50,6 +50,7 @@ class Summary:
     related_transactions: list[int] = field(default_factory=list)
     not_verified: list[str] = field(default_factory=list)
     label: str = ""
+    expect: str = ""          # fixtures only: "pass" or "reject" (regression cases)
 
     def of_kind(self, kind: str) -> list[Claim]:
         return [c for c in self.claims if c.kind == kind]
@@ -63,7 +64,12 @@ class Summary:
 def summary_from_dict(d: dict) -> Summary:
     return Summary(int(d["txn_id"]), [Claim(**c) for c in d["claims"]],
                    [int(x) for x in d.get("related_transactions", [])], list(d.get("not_verified", [])),
-                   d.get("label", ""))
+                   d.get("label", ""), d.get("expect", ""))
+
+
+def fixtures() -> list[Path]:
+    """Every claims fixture, in name order."""
+    return sorted(FIXTURES.glob("summary_*.json"))
 
 
 def load_summary(path_or_name: str | Path) -> Summary:
