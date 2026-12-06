@@ -4,10 +4,17 @@ Claim-level checks
   1 Citation        the claim cites a tool call made in this case, from the tool its field
                     belongs to
   2 Value match     ids, IPs, devices, amounts, counts and labels equal the tool output
-                    (compared with the tool's own call even when the claim cites nothing)
+                    (compared with the tool's own call even when the claim cites nothing).
+                    The wording is checked too: every IP, device id, date, time, time zone
+                    and number in the claim's text must be in the cited call's output, and
+                    every transaction number in the section of it the claim is about, and a type word (VPN, proxy, hosting) needs a cited IP
+                    tool call that says so
   3 Recompute       a `computed` claim (time, ratio, distance, minutes) equals the tool's number
   4 Absolutes       words such as "never", "known", "history of", "unusual" need a cited,
-                    matching tool value behind them
+                    matching tool value behind them, and the value must agree with the word:
+                    "never" / "none" needs 0 or no, "always" / "history of" needs a count of
+                    2 or more, "unusual" needs a no or a ratio of at least UNUSUAL_RATIO,
+                    "known" needs the known-bad list or the IP registry
   5 Data quality    a value flagged ERROR cannot be cited; a value flagged WARNING can appear
                     only as context, so an evidence claim on it is moved to context; a source
                     far from the transaction date must say its date
@@ -17,6 +24,11 @@ Claim-level checks
 Summary-level check
   8 Completeness    linked accounts, the card-testing burst, data-quality flags and what was
                     not verified are each addressed when the tools found them
+
+The analyst never reads the model's wording: render() writes each line from a template over
+the cited tool value (agent/templates.py). The wording check above is a second line: a claim
+whose words disagree with its own value goes back to the model as an error, so a confused
+draft is caught even though its text would not be shown.
 """
 from __future__ import annotations
 
@@ -24,11 +36,31 @@ import re
 from dataclasses import dataclass, field
 
 from fraudcase.agent.claims import Claim, Summary
+from fraudcase.agent.templates import render_action, render_claim
 from fraudcase.agent.tools import ToolResult
 
 PASS, CONTEXT, FAIL = "pass", "context", "fail"
 CONFIDENCE = ("high", "medium", "low", "n/a")
-ABSOLUTE = re.compile(r"\b(never|always|known|history of|unusual|no one|none)\b", re.IGNORECASE)
+ABSOLUTE = re.compile(r"\b(never|always|known|history of|unusual|no one|nobody|none|every time|repeatedly)\b",
+                      re.IGNORECASE)
+NEGATIVE = {"never", "no one", "nobody", "none"}
+REPEATED = {"always", "history of", "every time", "repeatedly"}
+UNUSUAL_RATIO = 3.0            # same multiple as Rule B: below it an amount is not "unusual"
+KNOWN_FIELDS = ("detect_patterns.known_bad", "ip_intel.")   # the only sources that "know" an entity
+
+# Wording tokens, in the order they are taken out of the text (so the digits of an IP or a
+# date are not read again as plain numbers).
+_IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_DEVICE = re.compile(r"\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\b")
+_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_TZ = re.compile(r"\b(?:UTC|GMT)\s?([+-])\s?(\d{1,2})(?::?(\d{2}))?\b", re.IGNORECASE)
+_TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*([AaPp])\.?[Mm]\b\.?)?")
+_TXN = re.compile(r"#(\d+)(?:\s*[-\u2013]\s*#?(\d+))?")
+_NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*((?:k|K|M|x)(?![a-zA-Z])|\u00d7|%)?")
+_TYPE_WORDS = {"vpn": ("is_vpn", "vpn"), "proxy": ("is_vpn", "proxy"), "tor": ("is_vpn", "tor"),
+               "hosting": ("is_hosting", "hosting"), "data center": ("is_hosting", "hosting"),
+               "datacenter": ("is_hosting", "hosting")}
+_TYPE = re.compile(r"\b(vpn|proxy|tor|hosting|data center|datacenter)\b", re.IGNORECASE)
 LINK_OR_PATTERN_TOOLS = ("lookup_entity_links", "detect_patterns")
 
 # Actions an analyst may be offered, per verdict. Anything else is refused (check 7). Closing
@@ -47,6 +79,7 @@ class ClaimResult:
     status: str
     failed: list[int] = field(default_factory=list)      # check numbers that failed
     notes: list[str] = field(default_factory=list)
+    source: ToolResult | None = None                     # the call the value was checked against
 
 
 @dataclass
@@ -104,6 +137,118 @@ def _canonical(calls: list[ToolResult], tool: str) -> ToolResult | None:
     return next((c for c in calls if c.tool == tool and c.ok), None)
 
 
+def _leaves(x):
+    if isinstance(x, dict):
+        for v in x.values():
+            yield from _leaves(v)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            yield from _leaves(v)
+    else:
+        yield x
+
+
+def _hay(call: ToolResult):
+    """Everything a claim's wording may quote from its cited call: strings and numbers."""
+    leaves = list(_leaves(call.data)) + list(_leaves(call.args)) + [call.as_of]
+    strings = [str(v).strip().lower() for v in leaves if isinstance(v, str)]
+    numbers = [float(v) for v in leaves if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return strings, numbers
+
+
+def _num_ok(text_value: float, decimals: int, numbers: list[float]) -> bool:
+    return any(abs(round(n, decimals) - text_value) <= 1e-9 * max(1.0, abs(n)) for n in numbers)
+
+
+def wording_problems(c: Claim, call: ToolResult) -> list[str]:
+    """What in the claim's text the cited call does not support (check 2, wording)."""
+    text = c.text
+    strings, numbers = _hay(call)
+    joined = " | ".join(strings)
+    extra = list(_leaves(c.value))
+    numbers = numbers + [float(v) for v in extra if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    # Transaction numbers must come from the part of the output the claim is about (e.g. the
+    # card_test block, or travel_pairs), or the call's own arguments: a number that appears
+    # somewhere else in the same call does not support "#19 -> #21".
+    section = c.path.split(".", 1)[0] if c.path else ""
+    sub = call.data.get(section) if isinstance(call.data, dict) else None
+    scope = sub if isinstance(sub, (dict, list)) else call.data
+    scope_name = f"{c.tool}.{section}" if scope is sub else "output"
+    txn_scope = [float(v) for v in list(_leaves(scope)) + list(_leaves(call.args)) + extra
+                 if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    out = []
+    spans = []
+
+    def take(rx):
+        for m in rx.finditer(text):
+            if not any(a <= m.start() < b for a, b in spans):
+                spans.append(m.span())
+                yield m
+
+    for m in take(_IP):
+        if m.group(0).lower() not in strings:
+            out.append(f"IP {m.group(0)} is not in the cited output")
+    for m in take(_DEVICE):
+        if m.group(0).lower() not in strings:
+            out.append(f"device {m.group(0)} is not in the cited output")
+    for m in take(_DATE):
+        if m.group(0) not in joined:
+            out.append(f"date {m.group(0)} is not in the cited output")
+    for m in take(_TZ):
+        tz = f"utc{m.group(1)}{int(m.group(2))}" + (f":{m.group(3)}" if m.group(3) else "")
+        if tz not in joined.replace(" ", ""):
+            out.append(f"time zone {m.group(0)} is not in the cited output")
+    for m in take(_TIME):
+        h, mi, ap = int(m.group(1)), m.group(2), (m.group(3) or "").lower()
+        h = (h % 12) + (12 if ap == "p" else 0) if ap else h
+        if f"{h:02d}:{mi}" not in joined:
+            out.append(f"time {m.group(0)} is not in the cited output")
+    for m in take(_TXN):
+        a, b = int(m.group(1)), int(m.group(2)) if m.group(2) else None
+        ids = range(a, b + 1) if b is not None and a < b <= a + 50 else [a] + ([b] if b is not None else [])
+        missing = [i for i in ids if float(i) not in txn_scope]
+        if missing:
+            out.append(f"transaction {', '.join(f'#{i}' for i in missing)} is not in the cited"
+                       f" {scope_name}")
+    for m in take(_NUM):
+        whole, frac, unit = m.group(1).replace(",", ""), m.group(2) or "", m.group(3) or ""
+        v = float(whole + frac)
+        scale = {"k": 1e3, "K": 1e3, "M": 1e6}.get(unit, 1.0)
+        decimals = len(frac) - 1 if frac else 0
+        if scale != 1.0:
+            ok = any(abs(round(n / scale, decimals) - v) <= 1e-9 * max(1.0, v) for n in numbers)
+        else:
+            ok = _num_ok(v, decimals, numbers)
+        if not ok:
+            out.append(f"number {m.group(0).strip()} is not in the cited output")
+    for m in _TYPE.finditer(text):
+        flag, word = _TYPE_WORDS[m.group(1).lower()]
+        # the IP tool's own output must say it; the claim's asserted value does not count
+        said = call.tool == "ip_intel" and (call.data.get(flag) is True
+                                            or word in str(call.data.get("kind", "")).lower())
+        if not said:
+            out.append(f"'{m.group(1)}' needs a cited ip_intel call with {flag} = true or kind {word}")
+    return out
+
+
+def absolute_agrees(word: str, c: Claim) -> bool:
+    """Whether an absolute word agrees with the claim's (already matched) value."""
+    v = c.value
+    word = word.lower()
+    n = len(v) if isinstance(v, (list, tuple)) else (None if isinstance(v, bool) else v)
+    if word in NEGATIVE:
+        return v in (0, False, None, "", []) or n == 0
+    last = c.path.rsplit(".", 1)[-1]
+    if word in REPEATED:
+        # a count, a list of events, or a yes; never an unrelated number such as minutes
+        is_count = last.startswith("n_") or "disputes" in last or isinstance(v, (list, tuple))
+        return v is True or (is_count and isinstance(n, (int, float)) and n >= 2)
+    if word == "unusual":
+        return v is False or ("_vs_" in c.path and isinstance(v, (int, float)) and v >= UNUSUAL_RATIO)
+    # "known": only a list of known things can say so, the known-bad list or the IP registry
+    return (c.field.startswith(KNOWN_FIELDS) and bool(v) and v not in (0, "unknown", ""))
+
+
 def check_claim(c: Claim, calls: list[ToolResult], verdict) -> ClaimResult:
     res = ClaimResult(c, PASS)
     by_id = {r.call_id: r for r in calls}
@@ -129,6 +274,7 @@ def check_claim(c: Claim, calls: list[ToolResult], verdict) -> ClaimResult:
                              else f"citation call {c.call_id} is not a {c.tool} call in this case")
         # 2 / 3 value match against the cited call, or the tool's own call if none is cited
         ref = cited if cited is not None and cited.tool == c.tool else _canonical(calls, c.tool)
+        res.source = ref
         actual = get_path(ref.data, c.path) if ref is not None else _MISSING
         matched = actual is not _MISSING and _same(c.value, actual)
         if actual is _MISSING:
@@ -137,10 +283,20 @@ def check_claim(c: Claim, calls: list[ToolResult], verdict) -> ClaimResult:
             res.failed.append(3 if c.type == "computed" else 2)
             res.notes.append(("WRONG VALUE" if c.type == "computed" else "MISMATCH")
                              + f": {c.field} is {actual!r}, the claim says {c.value!r}")
-        # 4 absolutes need cited, matching support
-        if ABSOLUTE.search(c.text) and not (cited is not None and matched):
+        # 2 wording: what the text says must be in the cited call's output
+        if ref is not None:
+            wording = wording_problems(c, ref)
+            if wording:
+                res.failed.append(2)
+                res.notes += [f"WORDING: {w}" for w in wording]
+        # 4 absolutes need cited, matching support, and the value must agree with the word
+        absolute = ABSOLUTE.search(c.text)
+        if absolute and not (cited is not None and matched):
             res.failed.append(4)
-            res.notes.append(f"UNSUPPORTED ABSOLUTE: '{ABSOLUTE.search(c.text).group(0)}' is not backed by a tool value")
+            res.notes.append(f"UNSUPPORTED ABSOLUTE: '{absolute.group(0)}' is not backed by a tool value")
+        elif absolute and not absolute_agrees(absolute.group(0), c):
+            res.failed.append(4)
+            res.notes.append(f"ABSOLUTE CONTRADICTED: '{absolute.group(0)}' but {c.field} is {c.value!r}")
         # 5 data quality and freshness
         flag = _flag_for(ref, c.path) if ref is not None else ""
         if flag.startswith("ERROR"):
@@ -206,7 +362,8 @@ def check_summary(s: Summary, calls: list[ToolResult]) -> Report:
 
 
 def render(s: Summary, report: Report) -> str:
-    """The text the analyst reads: rendered from passing claims only, never from model prose."""
+    """The text the analyst reads: passing claims only, each line written by a template over
+    the cited tool value (agent/templates.py). The model's wording (claim.text) is never shown."""
     if not report.passed:
         raise ValueError("render only a summary that passed the grounding check")
     ok = {r.claim.id: r for r in report.claims}
@@ -214,13 +371,13 @@ def render(s: Summary, report: Report) -> str:
              "evidence:"]
     for c in s.of_kind("evidence"):
         if ok[c.id].status == PASS:
-            lines.append(f"  - {c.text} | source: {c.field} (call {c.call_id})")
+            lines.append(f"  - {render_claim(c, ok[c.id].source)}")
     lines.append("context (not evidence):")
     for c in s.claims:
         if c.kind == "context" or (c.kind == "evidence" and ok[c.id].status == CONTEXT):
-            lines.append(f"  - {c.text} | source: {c.field} (call {c.call_id})")
+            lines.append(f"  - {render_claim(c, ok[c.id].source)}")
     lines.append("related_transactions: " + ", ".join(f"#{x}" for x in s.related_transactions))
     lines.append("not_verified: " + "; ".join(s.not_verified))
     lines.append("recommended_action (for the analyst to approve): "
-                 + "; ".join(c.text for c in s.of_kind("action")))
+                 + "; ".join(render_action(c) for c in s.of_kind("action")))
     return "\n".join(lines)

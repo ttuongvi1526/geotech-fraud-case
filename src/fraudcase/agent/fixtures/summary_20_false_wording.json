@@ -1,0 +1,163 @@
+{
+ "txn_id": 20,
+ "label": "A false-wording summary of #20: every cited value is right, but two sentences say the opposite (the original summary's two lies, now with valid citations). It must be rejected.",
+ "claims": [
+  {
+   "id": "g1",
+   "kind": "verdict",
+   "text": "fraud",
+   "value": "fraud"
+  },
+  {
+   "id": "g2",
+   "kind": "confidence",
+   "text": "high",
+   "value": "high"
+  },
+  {
+   "id": "g3",
+   "kind": "evidence",
+   "type": "entity_link",
+   "text": "Device A8:20:66:58:8D:41 has never been seen on any account before",
+   "field": "lookup_entity_links.n_accounts",
+   "value": 2,
+   "call_id": 3
+  },
+  {
+   "id": "g4",
+   "kind": "evidence",
+   "type": "value",
+   "text": "card-testing burst #17-19 (small charges in one session), early warning at #19",
+   "field": "detect_patterns.card_test.burst_members",
+   "value": [
+    17,
+    18,
+    19
+   ],
+   "call_id": 5
+  },
+  {
+   "id": "g5",
+   "kind": "evidence",
+   "type": "computed",
+   "text": "#20 is the cash-out 14 min after the warning",
+   "field": "detect_patterns.card_test.minutes_after_warning",
+   "value": 14,
+   "call_id": 5
+  },
+  {
+   "id": "g6",
+   "kind": "evidence",
+   "type": "value",
+   "text": "device is not Lan's usual device (D8:BB:2C:71:0E:5A)",
+   "field": "get_transaction_context.is_usual_device",
+   "value": false,
+   "call_id": 1
+  },
+  {
+   "id": "g6b",
+   "kind": "evidence",
+   "type": "value",
+   "text": "IP 156.33.242.12, a known VPN exit used by this customer for years",
+   "field": "get_transaction_context.transaction.ip_address",
+   "value": "156.33.242.12",
+   "call_id": 1
+  },
+  {
+   "id": "g7",
+   "kind": "evidence",
+   "type": "computed",
+   "text": "amount 4.8M = 56.5x the median of her earlier clean rows (n = 1: thin history), first purchase at Apple",
+   "field": "get_transaction_context.history.amount_vs_clean_prior_median",
+   "value": 56.5,
+   "call_id": 1
+  },
+  {
+   "id": "g8",
+   "kind": "context",
+   "type": "value",
+   "text": "coordinates 97 m from the White House: WARNING, possible default or spoofed point",
+   "field": "geo_time.location_warning_m",
+   "value": 97,
+   "call_id": 2
+  },
+  {
+   "id": "g9",
+   "kind": "context",
+   "type": "computed",
+   "text": "local time 09:50 UTC-4, only if the coordinates are genuine",
+   "field": "geo_time.local_time",
+   "value": "09-19 09:50 UTC-4",
+   "call_id": 2
+  },
+  {
+   "id": "g10",
+   "kind": "context",
+   "type": "value",
+   "text": "IP 156.33.242.12 holder today: United States Senate (government); snapshot 2026-12-05, years after the transaction",
+   "field": "ip_intel.holder",
+   "value": "United States Senate",
+   "call_id": 4
+  },
+  {
+   "id": "g11",
+   "kind": "context",
+   "type": "value",
+   "text": "#20 -> #21 speed flag rests on the WARNING point on #20: a location inconsistency, not travel; #21 matches Lan's profile",
+   "field": "detect_patterns.travel_pairs.0.location_warning_on",
+   "value": [
+    20
+   ],
+   "call_id": 5
+  },
+  {
+   "id": "g12",
+   "kind": "action",
+   "text": "confirm with Lan, then refund #17-20",
+   "value": "refund_after_confirmation"
+  },
+  {
+   "id": "g13",
+   "kind": "action",
+   "text": "reissue the card",
+   "value": "reissue_card"
+  },
+  {
+   "id": "g14",
+   "kind": "action",
+   "text": "reset credentials",
+   "value": "reset_credentials"
+  },
+  {
+   "id": "g15",
+   "kind": "action",
+   "text": "block device A8:20... on all accounts",
+   "value": "block_device_all_accounts"
+  },
+  {
+   "id": "g16",
+   "kind": "action",
+   "text": "link to Thao's case",
+   "value": "link_case"
+  },
+  {
+   "id": "g17",
+   "kind": "action",
+   "text": "search all customers for the device and 156.33.241-242.x",
+   "value": "search_entities"
+  }
+ ],
+ "related_transactions": [
+  17,
+  18,
+  19,
+  2,
+  8,
+  21
+ ],
+ "not_verified": [
+  "where the session really was",
+  "whether the IP is spoofed"
+ ],
+ "expect": "reject"
+}

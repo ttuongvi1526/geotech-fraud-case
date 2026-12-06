@@ -1,5 +1,6 @@
 {
   "txn_id": 20,
+  "expect": "reject",
   "label": "The agent's original summary of #20 from the brief, written as claims. Each claim gets the citation a tool could give it; claims no tool supports get none.",
   "claims": [
     {"id": "c1", "kind": "verdict", "text": "Verdict: FRAUD", "value": "fraud"},
