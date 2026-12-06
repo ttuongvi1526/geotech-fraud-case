@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from fraudcase.evidence.lookups import DEFAULT, PLACE_MATCH_KM, Geo  # noqa: F401 (re-exported)
+
 EARTH_RADIUS_KM = 6371.0088
 GROUND_MAX_KMH = 150   # above this the trip needs a flight
 FLIGHT_MAX_KMH = 1000  # above this even a direct jet cannot make it
@@ -90,45 +92,29 @@ def approx_solar_local_time(time_gmt7: pd.Timestamp, lon: float):
     return time_gmt7 - pd.Timedelta(hours=7) + pd.Timedelta(hours=lon / 15)
 
 
-# Hand-built gazetteer for the places that appear in this dataset (name, lat, lon, IANA zone).
-# Used for context only: a coordinate is matched to the nearest place within PLACE_MATCH_KM.
-REFERENCE_PLACES = [
-    ("Ho Chi Minh City, VN", 10.7769, 106.7009, "Asia/Ho_Chi_Minh"),
-    ("Hanoi, VN", 21.0285, 105.8542, "Asia/Ho_Chi_Minh"),
-    ("Hai Phong, VN", 20.8449, 106.6881, "Asia/Ho_Chi_Minh"),
-    ("Singapore (Changi Airport)", 1.3644, 103.9915, "Asia/Singapore"),
-    ("Tokyo, JP", 35.6762, 139.6503, "Asia/Tokyo"),
-    ("Washington, DC, US", 38.8977, -77.0365, "America/New_York"),
-    ("Melbourne, AU", -37.8136, 144.9631, "Australia/Melbourne"),
-    ("Vinnytsia region, UA", 49.2331, 28.4682, "Europe/Kiev"),
-]
-PLACE_MATCH_KM = 100
-PLACE_COUNTRY = {
-    "Ho Chi Minh City, VN": "VN", "Hanoi, VN": "VN", "Hai Phong, VN": "VN",
-    "Singapore (Changi Airport)": "SG", "Tokyo, JP": "JP", "Washington, DC, US": "US",
-    "Melbourne, AU": "AU", "Vinnytsia region, UA": "UA",
-}
+# Reference places for the places in this dataset (name, lat, lon, IANA zone), loaded from
+# data/lookups/reference_places.csv. Used for context only: a coordinate is matched to the
+# nearest place within PLACE_MATCH_KM. A build on another data folder passes its own Geo.
+REFERENCE_PLACES = list(zip(DEFAULT.geo.places["name"], DEFAULT.geo.places["latitude"],
+                            DEFAULT.geo.places["longitude"], DEFAULT.geo.places["timezone"]))
+PLACE_COUNTRY = dict(zip(DEFAULT.geo.places["name"], DEFAULT.geo.places["country"]))
 GMT7 = timezone(timedelta(hours=7))
 
 
-def estimate_place(lat: float, lon: float) -> tuple[str | None, str | None, float]:
+def estimate_place(lat: float, lon: float, geo: Geo | None = None) -> tuple[str | None, str | None, float]:
     """Nearest reference place -> (name, IANA zone, km away); name/zone are None beyond PLACE_MATCH_KM."""
-    best = min(REFERENCE_PLACES, key=lambda p: haversine_km(lat, lon, p[1], p[2]))
-    km = round(haversine_km(lat, lon, best[1], best[2]), 1)
-    if km > PLACE_MATCH_KM:
-        return None, None, km
-    return best[0], best[3], km
+    return (geo or DEFAULT.geo).place(lat, lon)
 
 
-def estimate_country(lat: float, lon: float) -> str | None:
+def estimate_country(lat: float, lon: float, geo: Geo | None = None) -> str | None:
     """Country code of the matched reference place, or None (open ocean, unlisted place)."""
-    name, _, _ = estimate_place(lat, lon)
-    return PLACE_COUNTRY.get(name) if name else None
+    return (geo or DEFAULT.geo).geo_country(lat, lon)
 
 
-def estimate_local_time(time_gmt7: pd.Timestamp, lat: float, lon: float) -> tuple[str, str]:
+def estimate_local_time(time_gmt7: pd.Timestamp, lat: float, lon: float,
+                        geo: Geo | None = None) -> tuple[str, str]:
     """-> (local time 'MM-DD HH:MM ZZZ', basis). Legal time if a place matches, else solar time."""
-    _, tz, _ = estimate_place(lat, lon)
+    _, tz, _ = estimate_place(lat, lon, geo)
     if tz:
         local = time_gmt7.to_pydatetime().replace(tzinfo=GMT7).astimezone(ZoneInfo(tz))
         offset = local.utcoffset().total_seconds() / 3600

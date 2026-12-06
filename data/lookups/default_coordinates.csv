@@ -1,0 +1,4 @@
+name,latitude,longitude,radius_m,note
+"the White House, Washington DC",38.8977,-77.0365,150,landmark returned as a default or spoofed point (case rows #3 #5 #8 #17-20)
+"geographic centre of the contiguous US",39.8283,-98.5795,150,country centroid used by geolocation databases when only the country is known
+"geographic centre of Vietnam",14.0583,108.2772,150,country centroid used by geolocation databases when only the country is known

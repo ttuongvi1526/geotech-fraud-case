@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from fraudcase.evidence.geo import haversine_km
+from fraudcase.evidence.lookups import DEFAULT
 
 MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", re.IGNORECASE)
 UUID_RE = re.compile(
@@ -23,8 +24,9 @@ UUID_RE = re.compile(
 )
 
 # Points that real devices rarely report by chance; a match suggests a default or spoofed
-# coordinate. Checked within LANDMARK_RADIUS_M. Extend when new defaults are found.
-KNOWN_LANDMARKS = [("the White House, Washington DC", 38.8977, -77.0365)]
+# coordinate. Kept in data/lookups/default_coordinates.csv as (name, lat, lon, radius_m), so
+# analysts add new defaults there when they find them.
+KNOWN_LANDMARKS = DEFAULT.default_coordinates
 LANDMARK_RADIUS_M = 150
 
 KEY_FIELDS = ("transaction_id", "customer")
@@ -83,7 +85,7 @@ def device_id_format(device_id) -> str:
     return "unknown"
 
 
-def check_location(lat, lon) -> list[Issue]:
+def check_location(lat, lon, landmarks=None) -> list[Issue]:
     issues = []
     if not _is_number(lat):
         issues.append(Issue("ERROR", "latitude", f"{lat!r} is missing or not a number"))
@@ -97,9 +99,9 @@ def check_location(lat, lon) -> list[Issue]:
         return issues
     if float(lat) == 0.0 and float(lon) == 0.0:
         issues.append(Issue("WARNING", "location", "(0, 0) usually means a missing GPS fix"))
-    for name, l_lat, l_lon in KNOWN_LANDMARKS:
+    for name, l_lat, l_lon, *radius in (KNOWN_LANDMARKS if landmarks is None else landmarks):
         metres = haversine_km(float(lat), float(lon), l_lat, l_lon) * 1000
-        if metres <= LANDMARK_RADIUS_M:
+        if metres <= (radius[0] if radius else LANDMARK_RADIUS_M):
             issues.append(Issue("WARNING", "location",
                                 f"{metres:.0f} m from {name}: possible default or spoofed coordinate"))
     return issues
@@ -109,11 +111,11 @@ def _is_valid_id(x) -> bool:
     return _is_number(x) and float(x) > 0 and float(x).is_integer()
 
 
-def check_row(row: pd.Series, known_customers: set[str] | None = None) -> list[Issue]:
+def check_row(row: pd.Series, known_customers: set[str] | None = None, landmarks=None) -> list[Issue]:
     issues: list[Issue] = []
     if not _is_valid_id(row.get("transaction_id")):
         issues.append(Issue("ERROR", "transaction_id", f"{row.get('transaction_id')!r} is missing or not a positive integer"))
-    issues += check_location(row.get("latitude"), row.get("longitude"))
+    issues += check_location(row.get("latitude"), row.get("longitude"), landmarks)
     issues += check_ip(row.get("ip_address"))
 
     if device_id_format(row.get("device_id")) == "unknown":
@@ -141,20 +143,20 @@ def duplicate_id_mask(tx: pd.DataFrame) -> pd.Series:
 DUPLICATE_ID = Issue("ERROR", "transaction_id", "duplicated transaction_id")
 
 
-def table_issues(tx: pd.DataFrame, known_customers: set[str] | None = None) -> pd.Series:
+def table_issues(tx: pd.DataFrame, known_customers: set[str] | None = None, landmarks=None) -> pd.Series:
     """Row checks plus checks that need the whole table (duplicate ids). One list per row."""
-    issues = tx.apply(lambda r: check_row(r, known_customers), axis=1)
+    issues = tx.apply(lambda r: check_row(r, known_customers, landmarks), axis=1)
     if tx.empty:
         return issues
     dup = duplicate_id_mask(tx)
     return pd.Series([[DUPLICATE_ID] + i if d else i for i, d in zip(issues, dup)], index=tx.index)
 
 
-def add_quality_flags(tx: pd.DataFrame, customers: pd.DataFrame | None = None) -> pd.DataFrame:
+def add_quality_flags(tx: pd.DataFrame, customers: pd.DataFrame | None = None, landmarks=None) -> pd.DataFrame:
     """Add dq_* text columns and per-field usability booleans."""
     known = set(customers["customer"]) if customers is not None else None
     out = tx.copy()
-    issues = table_issues(out, known)
+    issues = table_issues(out, known, landmarks)
 
     def _join(xs, sev, attr):
         return "; ".join(str(i) if attr is None else getattr(i, attr) for i in xs if i.severity == sev)

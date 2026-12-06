@@ -1,0 +1,9 @@
+name,latitude,longitude,timezone,country
+"Ho Chi Minh City, VN",10.7769,106.7009,Asia/Ho_Chi_Minh,VN
+"Hanoi, VN",21.0285,105.8542,Asia/Ho_Chi_Minh,VN
+"Hai Phong, VN",20.8449,106.6881,Asia/Ho_Chi_Minh,VN
+Singapore (Changi Airport),1.3644,103.9915,Asia/Singapore,SG
+"Tokyo, JP",35.6762,139.6503,Asia/Tokyo,JP
+"Washington, DC, US",38.8977,-77.0365,America/New_York,US
+"Melbourne, AU",-37.8136,144.9631,Australia/Melbourne,AU
+"Vinnytsia region, UA",49.2331,28.4682,Europe/Kiev,UA

@@ -12,16 +12,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraudcase.evidence.data_quality import KNOWN_LANDMARKS, add_quality_flags
+from fraudcase.evidence.data_quality import add_quality_flags
 from fraudcase.evidence.geo import (
-    REFERENCE_PLACES,
     add_travel_features,
     estimate_country,
     estimate_local_time,
     estimate_place,
     haversine_km,
 )
-from fraudcase.evidence.ip_registry import REGISTRY, SNAPSHOT_DATE, lookup
+from fraudcase.evidence.ip_registry import lookup
+from fraudcase.evidence.lookups import DEFAULT, Lookups, load_lookups, lookups_dir
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -33,9 +33,9 @@ AMOUNT_RATIO_FLAG = 3.0  # amount >= 3x the customer's median is flagged
 BASELINE = "baseline_candidate"
 INVESTIGATE = "needs_investigation"
 
-# Why an IP holder or a GPS country is (un)known. The registry snapshot and the reference
-# places only cover the case data; production would plug in an IP-intelligence feed and a
-# geolocation / reverse-geocoding service (see coverage_lines).
+# Why an IP holder or a GPS country is (un)known. The lookups in data/lookups/ only cover the
+# case data; production would plug in an IP-intelligence feed and a geolocation /
+# reverse-geocoding service behind the same interface (evidence.lookups, coverage_lines).
 IP_FOUND, IP_NOT_IN_SNAPSHOT, IP_INVALID = "in snapshot", "not in snapshot", "invalid (ERROR)"
 GPS_FOUND, GPS_NO_PLACE, GPS_INVALID = "reference place", "no reference place within 100 km", "invalid (ERROR)"
 
@@ -80,7 +80,8 @@ def _customers_by(df: pd.DataFrame, key: str, valid: str) -> pd.Series:
     return df[key].map(owners).where(ok)
 
 
-def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
+def add_context(tx: pd.DataFrame, customers: pd.DataFrame, lookups: Lookups = DEFAULT) -> pd.DataFrame:
+    geo = lookups.geo
     out = tx.merge(customers[["customer", "home", "usual_device"]], on="customer", how="left")
     out["is_usual_device"] = out["device_id"] == out["usual_device"]
     out["home_distance_km"] = out.apply(_home_distance, axis=1)
@@ -100,11 +101,11 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
         if not ok:
             rows.append((None, None, None, "n/a (invalid location)"))
             continue
-        place, _, km = estimate_place(lat, lon)
+        place, _, km = estimate_place(lat, lon, geo)
         if pd.isna(t):
             rows.append((place or "no reference place", km, None, "n/a (invalid time)"))
             continue
-        local, basis = estimate_local_time(t, lat, lon)
+        local, basis = estimate_local_time(t, lat, lon, geo)
         rows.append((place or "no reference place", km, local, basis))
     cols = ["place_estimate", "place_match_km", "local_time_est", "local_time_basis"]
     out[cols] = pd.DataFrame(rows, columns=cols, index=out.index)
@@ -112,11 +113,12 @@ def add_context(tx: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
     # Context only: who holds the IP block (registry snapshot) and the GPS country.
     # Both lookups are hand-built for the case data, so a new IP or place returns "unknown";
     # the *_lookup columns say why a value is missing (see coverage_lines).
-    owners = [lookup(ip) if ok else (None, None, None) for ip, ok in zip(out["ip_address"], out["ip_valid"])]
+    owners = [lookup(ip, lookups.ip_intel) if ok else (None, None, None)
+              for ip, ok in zip(out["ip_address"], out["ip_valid"])]
     out[["ip_holder", "ip_kind", "ip_registry_country"]] = pd.DataFrame(owners, index=out.index)
     out["ip_lookup"] = [IP_INVALID if not ok else (IP_FOUND if isinstance(h, str) else IP_NOT_IN_SNAPSHOT)
                         for h, ok in zip(out["ip_holder"], out["ip_valid"])]
-    out["gps_country"] = [estimate_country(lat, lon) if ok else None
+    out["gps_country"] = [estimate_country(lat, lon, geo) if ok else None
                           for lat, lon, ok in zip(out["latitude"], out["longitude"], out["location_valid"])]
     out["gps_lookup"] = [GPS_INVALID if not ok else (GPS_FOUND if isinstance(cc, str) else GPS_NO_PLACE)
                          for cc, ok in zip(out["gps_country"], out["location_valid"])]
@@ -216,17 +218,28 @@ def add_screening(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build(data_dir: Path) -> pd.DataFrame:
+    """Feature table for the transactions in data_dir, with the lookups in data_dir/lookups
+    (or the repository's, if that folder is missing). attrs["lookups_dir"] names the folder used."""
     tx, customers = load(data_dir)
     if tx.empty:
         raise ValueError(f"{data_dir / 'transactions.csv'} has no transaction rows")
-    tx = add_quality_flags(tx, customers)
+    lookups = load_lookups(data_dir)
+    tx = add_quality_flags(tx, customers, lookups.default_coordinates)
     # Validate raw values first, then coerce so one bad cell can't break the maths.
     for col in ["latitude", "longitude", "amount_vnd"]:
         tx[col] = pd.to_numeric(tx[col], errors="coerce")
     tx = add_travel_features(tx)
-    tx = add_context(tx, customers)
+    tx = add_context(tx, customers, lookups)
     tx = add_screening(tx)
-    return tx.sort_values("transaction_id").reset_index(drop=True)
+    out = tx.sort_values("transaction_id").reset_index(drop=True)
+    out.attrs["lookups_dir"] = str(lookups_dir(data_dir))
+    return out
+
+
+def lookups_of(df: pd.DataFrame) -> Lookups:
+    """The lookups a feature table was built with."""
+    d = df.attrs.get("lookups_dir")
+    return load_lookups(Path(d).parent) if d else DEFAULT
 
 
 # ---------------------------------------------------------------- console report
@@ -304,7 +317,7 @@ def report(df: pd.DataFrame, out_path: Path) -> str:
         local = r.local_time_est if isinstance(r.local_time_est, str) else "-"
         lines.append(f"  #{tid(r.transaction_id):<3} {r.customer:<5} {r.time_gmt7} GMT+7 -> {local:<27} {place}")
 
-    lines += ["", f"[7] IP holders (registry snapshot {SNAPSHOT_DATE}: current holders, may differ from"
+    lines += ["", f"[7] IP holders (registry snapshot {_snapshot_date(df)}: current holders, may differ from"
                   " the transaction dates) - context only, not evidence"]
     for ip, g in df[df["ip_valid"]].groupby("ip_address", sort=False):
         r = g.iloc[0]
@@ -322,6 +335,7 @@ def coverage_lines(df: pd.DataFrame) -> list[str]:
     The IP registry, the reference places and the landmark list are fitted to the case
     data. A row outside them comes back "unknown" (never a guess), so the Rule A replay,
     the place / local-time context and the default-coordinate check cannot judge it."""
+    lk = lookups_of(df)
     n = len(df)
     ip_miss = df.loc[df["ip_lookup"] == IP_NOT_IN_SNAPSHOT]
     gps_miss = df.loc[df["gps_lookup"] == GPS_NO_PLACE]
@@ -335,13 +349,19 @@ def coverage_lines(df: pd.DataFrame) -> list[str]:
                                                         zip(ip_miss["transaction_id"], ip_miss["ip_address"])))
     if len(gps_miss):
         lines.append("  no reference place: " + ", ".join(f"#{tid(i)}" for i in gps_miss["transaction_id"]))
-    lines += [f"The lookups are hand-built for the case data ({len(REGISTRY)} IP blocks, {len(REFERENCE_PLACES)} places,"
-              f" {len(KNOWN_LANDMARKS)} known default coordinate).",
+    where = (lk.source_dir.relative_to(REPO) if lk.source_dir.is_relative_to(REPO) else lk.source_dir).as_posix()
+    lines += [f"The lookups in {where} were built for the case data ({len(lk.ip_intel)} IP blocks, {len(lk.geo)} places,"
+              f" {len(lk.default_coordinates)} known default coordinates).",
               "A new row outside them comes back 'unknown': Rule A, place / local time and the default-coordinate",
-              "check cannot judge it. In production: an IP-intelligence feed (holder, type, VPN / hosting flags,",
-              "historical records), a geolocation and reverse-geocoding service, and a maintained list of default",
-              "coordinates."]
+              "check cannot judge it. Add a line to the CSV and rerun (README). In production: an IP-intelligence",
+              "feed (holder, type, VPN / hosting flags, historical records), a geolocation and reverse-geocoding",
+              "service, and a maintained list of default coordinates."]
     return lines
+
+
+def _snapshot_date(df: pd.DataFrame) -> str:
+    rows = getattr(lookups_of(df).ip_intel, "rows", None)
+    return max(rows["as_of"]) if rows is not None and len(rows) else "n/a"
 
 
 def main(argv=None) -> None:

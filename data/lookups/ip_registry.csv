@@ -1,0 +1,10 @@
+network,holder,kind,registry_country,is_vpn,is_hosting,source,as_of
+118.69.0.0/16,FPT Telecom,residential ISP,VN,false,false,RDAP (APNIC),2026-12-05
+113.160.0.0/11,VNPT,residential ISP,VN,false,false,RDAP (APNIC),2026-12-05
+14.160.0.0/11,VNPT,residential ISP,VN,false,false,RDAP (APNIC),2026-12-05
+103.252.200.0/22,MyRepublic,residential ISP,SG,false,false,RDAP (APNIC),2026-12-05
+156.33.0.0/16,United States Senate,government,US,false,false,RDAP (ARIN),2026-12-05
+13.32.0.0/15,Amazon CloudFront,datacenter / CDN,US,false,true,RDAP (ARIN),2026-12-05
+98.136.0.0/14,Yahoo,datacenter,US,false,true,RDAP (ARIN),2026-12-05
+173.166.164.120/29,Comcast (business customer),ISP,US,false,false,RDAP (ARIN),2026-12-05
+173.166.175.112/28,Comcast (business customer),ISP,US,false,false,RDAP (ARIN),2026-12-05
