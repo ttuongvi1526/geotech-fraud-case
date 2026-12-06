@@ -245,9 +245,10 @@ A deterministic checker, running outside the model, applies these rules:
 | 3 | Recompute | A `computed` claim must equal the tool's number; it is never accepted from text | claim |
 | 4 | Absolutes | "never", "known", "always", "history of", "unusual" need explicit support, and the value must agree with the word: "never" or "none" needs 0, "history of" needs a count of 2 or more, "known" needs the known-bad list or the IP registry | claim |
 | 5 | Data quality and freshness | A value flagged ERROR cannot be cited. A value flagged WARNING may appear only as `context`, with its warning. A fact whose `as_of` date is far from the transaction date (e.g. a 2026 IP holder for a 2020 transaction) must say so, or move to `not_verified` | claim |
-| 6 | Confidence | `high` needs an infrastructure link or a behaviour pattern plus one more independent line. Percentages are rejected. | summary |
+| 6 | Confidence | `high` needs an infrastructure link or a behaviour pattern plus one more independent line. Percentages are rejected. `needs_human` carries `n/a` and a reason from a fixed list (`handoff.HANDOFF_REASONS`); the analyst reads the reason code, not model wording | summary |
 | 7 | Policy | The action is on the allow-list for the verdict | summary |
-| 8 | Completeness | Linked accounts, same-session transactions, data-quality flags and unverified items are each addressed, or marked "none found" | summary |
+| 8 | Completeness | Linked accounts, same-session transactions, data-quality flags and unverified items are each addressed, or marked "none found". So is **every routing signal that fired** (`detect_patterns.routing.signals`): each needs a passing claim on the field behind it (Rule B: the amount history; card testing: the burst; known-bad: the list entry; or the routing result itself), or a `not_verified` entry naming it | summary |
+| 9 | Verdict consistency | The verdict must follow from what the **tools** returned, by the Part 1 rules (§1.4), not only from the claims the model chose to make. `fraud` needs a passing evidence claim for line A (device or IP on another customer's account, or a confirmed known-bad entry) or line D (a card-testing pattern). If the tools show A or D, or the drain or a pending known-bad entry, the verdict cannot be `legit`. `legit` needs the customer's usual device. The drain and pending entries can stop a legit verdict but cannot carry a fraud one: the drain's precision is not measured, and a pending entry was built from Medium verdicts | summary |
 
 ### 3.4.1 Walk-through on the original #20 summary
 
@@ -266,19 +267,22 @@ The checker is code (`agent/grounding.py`), and `python -m fraudcase.agent 20` r
 | "history of chargebacks" | 1, 2, 4 | UNSUPPORTED: prior disputes = 0 (dispute history = [#20]) |
 | "block the device" | – | Pass (the analyst extends it to every account) |
 | "close the customer's account" | 7 | POLICY: not an allowed action for a fraud verdict |
-| *(summary)* | 8 | INCOMPLETE: linked accounts, the card-testing burst #17–19, the data-quality flags and what was not verified are not addressed |
+| *(summary)* | 8, 9 | INCOMPLETE: linked accounts, the card-testing burst #17–19, the data-quality flags, what was not verified and the two routing signals (card-test cash-out, Rule B) are not addressed. VERDICT: "fraud" is right, but none of its passing claims is line A or D, so nothing in the summary supports it |
 
 **Result:** 8 of 11 claims fail, exactly the 8 rejected in §3.1.1. The verdict line survives (minus the 98%), and the Washington claim survives only as flagged context. The draft goes back with this error list; if it still fails after 2 revisions, it goes to a human. The summary from §3.1.4, written as claims (`summary_20_grounded.json`), passes every check, and the analyst sees only the text rendered from it (`python -m fraudcase.agent 20 --summary grounded`). `tests/part3/test_agent.py` pins both results.
 
 **Correct values, false wording.** `summary_20_false_wording.json` keeps every cited value of the grounded summary but rewrites two sentences into the original summary's lies: "Device A8:20:66:58:8D:41 has never been seen on any account before" citing `n_accounts = 2`, and "IP 156.33.242.12, a known VPN exit used by this customer for years" citing the IP field. Both fail: "never" contradicts 2 (check 4), and "VPN" has no `ip_intel` call saying VPN (checks 2 and 4). Even if they passed, the analyst would read the templated text, not these sentences.
 
-**Mutation test.** `python -m fraudcase.agent --mutations` changes the grounded #20 summary one element at a time (35 changes: a number, IP, device, transaction number, time, time zone, date, absolute word, type word, extra sentence, citation, value, confidence, verdict, action, completeness) and shows which check rejects each. All 35 are rejected (`tests/part3/test_mutations.py`).
+**True facts, wrong verdict.** `summary_20_wrong_verdict.json` keeps every grounded claim but says `legit`, confidence `medium`, and only "contact the customer". Every claim is true and every action is allowed, so checks 1–8 pass. Check 9 rejects it: the tools show line A (device `A8:20…` on Lan's and Thao's accounts) and line D (the card-testing burst #17–19, with #20 as the cash-out), and #20 is not on Lan's usual device. Without check 9 the analyst would have read "verdict: legit" directly above "#20 is the cash-out, 14 min after the card-testing warning".
+
+**Mutation test.** `python -m fraudcase.agent --mutations` changes a grounded summary one element at a time (44 changes: a number, IP, device, transaction number, time, time zone, date, absolute word, type word, extra sentence, citation, value, confidence, verdict, action, completeness, a routing signal's line) and shows which check rejects each. Seven are **verdict flips**: #20 to `legit` and to `needs_human` without a valid reason, and #21 and #13 to `fraud`. Each flip also changes the confidence and actions to ones allowed for the new verdict, so only the verdict's link to the evidence is left to catch; checks 9 and 6 catch them, and nothing else does. All 44 are rejected (`tests/part3/test_mutations.py`).
 
 ### 3.4.2 What the check can still miss
 
 | Gap | Example | Mitigation |
 |---|---|---|
-| Correct facts, wrong reasoning | Every fact is grounded, but the agent calls #21 fraud because of the travel pair, or cites a pair built on a spoofed point as travel | Put reasoning rules into tools (`detect_patterns` names the side that breaks the profile); sample summaries for human review |
+| Correct facts, wrong reasoning | Check 9 now refuses a verdict the tools contradict (#20 as legit, #21 as fraud). It is a floor, not a judge: it cannot tell whether `needs_human` was the better call than `fraud`, or weigh a context line the model leans on (a pair built on a spoofed point read as travel) | Put reasoning rules into tools (`detect_patterns` names the side that breaks the profile); sample summaries for human review |
+| Fraud the tools cannot see as A or D | #3 and #5 are `fraud` in Part 1 through the 156.33.241.x range, which links only to Thao's own #2; no tool returns that second hop, so check 9 refuses a fraud draft and the case goes to a human | Accepted: they are Medium verdicts resting on an argument, so a human should make them. A tool that follows a link one hop would let the agent cite it |
 | Contaminated baseline | A ratio computed against history that includes fraud rows (153.6× vs 56.5× for #20) | Tools compute baselines from clean rows only and return n; the checker requires n with every ratio |
 | Wrong or stale source data | An outdated IP snapshot; IP-derived "GPS" | Tools return provenance and dates; an old or uncertain source moves the claim to `not_verified` |
 | Spoofing the data cannot reveal | A ring copies Lan's usual device id and spoofs GPS to Hanoi, so the records look clean | **The agent cannot detect this.** It writes "consistent with the records", never "proved legit"; device fingerprinting and step-up controls live outside the agent |
@@ -367,7 +371,7 @@ These cover the three ways an agent goes wrong: hallucinating on an easy case (#
 
 `python -m fraudcase.agent --regression` prints two counts, so the coverage is visible:
 - **Pre-check: 21/21 cases.** Every Part 1 verdict, checked only for whether the hand-off comes at the right place.
-- **Grounding check: 6/6 summaries on 4 transactions.** Claims fixtures in `agent/fixtures/`, each marked `pass` or `reject`: #20 original (reject), #20 grounded (pass), #20 false wording (reject), #21 legit with the travel-pair warning (pass), #13 Minh's Tokyo trip (pass), and a wrong summary for the `can't tell` #4 (reject: high confidence on profile deviation alone, and an invented link to #2 and #8). The other 17 rows have no claims fixture yet: the grounding check is not tested on them.
+- **Grounding check: 8/8 summaries on 4 transactions.** Claims fixtures in `agent/fixtures/`, each marked `pass` or `reject`: #20 original (reject), #20 grounded (pass), #20 false wording (reject), #20 with true claims under a `legit` verdict (reject, check 9), #21 legit with the travel-pair warning (pass), #13 Minh's Tokyo trip (pass), a wrong summary for the `can't tell` #4 (reject: high confidence on profile deviation alone, and an invented link to #2 and #8), and the right one for #4 (pass: `needs_human`, reason "fewer than two grounded lines"). The other 17 rows have no claims fixture yet: the grounding check is not tested on them.
 
 ### 3.6.2 Two measures to track
 
@@ -395,7 +399,7 @@ It moves on only while both measures stay on target, and goes back to shadow if 
 
 ## 3.7 What I would do next
 
-Done in code: the grounding checker over the claim schema, including the wording check and the templated text the analyst reads; the five tools over the Part 1–2 modules; the hand-off pre-check; one regression case per Part 1 verdict; claims fixtures for #20, #21, #13 and #4; a mutation test of the checker. Next:
+Done in code: the grounding checker over the claim schema, including the wording check, the verdict-consistency check, the routing signals in the completeness check and the templated text the analyst reads; the five tools over the Part 1–2 modules; the hand-off pre-check; one regression case per Part 1 verdict; claims fixtures for #20, #21, #13 and #4; a mutation test of the checker. Next:
 
 1. Plug a model into the claim schema in shadow, and run the regression suite on its drafts, including perturbed variants (swap #20's IP, drop #21, add a new customer on device `A8:20…`). Write claims fixtures for the remaining rows, so the grounding count covers all 21.
 2. Replace the snapshot lookups behind `ip_intel` and `geo_country` (`evidence/lookups.py`): a live IP-intelligence source that labels VPN, hosting and residential addresses and keeps historical records, and a geolocation and reverse-geocoding service. Until then both return `unknown` for a new IP or place, and that is a reason for `needs_human`, not a guess.

@@ -68,7 +68,7 @@ geotech-fraud-case/
 │       ├── templates.py              the analyst's text, written from tool values, never the model's wording
 │       ├── regression.py             one case per Part 1 verdict, evaluate(summary), fixture cases
 │       ├── mutations.py              mutation test of the grounding check
-│       └── fixtures/                 summaries written as claims: #20 (3), #21, #13, #4
+│       └── fixtures/                 summaries written as claims: #20 (4), #21, #13, #4 (2)
 ├── tests/
 │   ├── conftest.py                   copy data/ and append rows, as for a new transaction
 │   ├── part1/
@@ -178,8 +178,8 @@ python -m pytest
 | `part2/test_card_testing.py` | bursts, early warning vs cash-out, separate bursts, timing edges, bad data (including ERROR device ids and duplicate ids), empty input, cross-account and 24-hour variants |
 | `part2/test_known_bad.py` | a repeat charge from the ring's device routes to tier 1, a range alone to tier 2, a pending entry to review only, the seed read from CSV with only #20 confirmed, a noisy range refused at load, bad CSV rows rejected, no hindsight, expiry, invalid values, weekly effectiveness |
 | `part2/test_drain.py` | trips at #4 and holds 19.2M, silent on Minh and Lan, no look-ahead, minimum history, invalid rows, shadow vs live routing, signal value by money |
-| `part3/test_agent.py` | tool outputs, the original #20 summary fails exactly 8 claims, the corrected one passes and renders without the model's wording, false wording with correct values is rejected, absolutes must agree with the value, #21 and #13 fixtures pass, a wrong #4 summary is rejected, hand-off triggers on #6, #7, #9, #15 and none on fraud or legit rows, a new row end to end |
-| `part3/test_mutations.py` | 35 single-element changes to the passing #20 summary, every one rejected, wording changes by the wording check |
+| `part3/test_agent.py` | tool outputs, the original #20 summary fails exactly 8 claims, the corrected one passes and renders without the model's wording, false wording with correct values is rejected, absolutes must agree with the value, #21 and #13 fixtures pass, a wrong #4 summary is rejected and the hand-off #4 summary passes, true claims under the wrong verdict are rejected (check 9), a needs_human summary needs a listed reason, every routing signal must be addressed, hand-off triggers on #6, #7, #9, #15 and none on fraud or legit rows, a new row end to end |
+| `part3/test_mutations.py` | 44 single-element changes to a passing summary, every one rejected: wording changes by the wording check, verdict flips (#20, #21, #13) only by the verdict checks, a dropped routing-signal line by completeness |
 
 ## Running on new transactions
 
