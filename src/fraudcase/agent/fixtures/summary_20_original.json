@@ -1,0 +1,27 @@
+{
+  "txn_id": 20,
+  "label": "The agent's original summary of #20 from the brief, written as claims. Each claim gets the citation a tool could give it; claims no tool supports get none.",
+  "claims": [
+    {"id": "c1", "kind": "verdict", "text": "Verdict: FRAUD", "value": "fraud"},
+    {"id": "c2", "kind": "confidence", "text": "(confidence 98%)", "value": "98%"},
+    {"id": "c3", "kind": "evidence", "type": "value", "text": "made in Washington, D.C.",
+     "field": "geo_time.place", "value": "Washington, DC, US", "call_id": 2},
+    {"id": "c4", "kind": "evidence", "type": "computed", "text": "at 8:50 PM local time",
+     "field": "geo_time.local_time", "value": "09-19 20:50", "call_id": 2},
+    {"id": "c5", "kind": "evidence", "type": "absolute", "text": "an unusual hour for this customer",
+     "field": "get_transaction_context.history.usual_hours", "value": "outside usual hours"},
+    {"id": "c6", "kind": "evidence", "type": "absolute",
+     "text": "Device A8:20:66:58:8D:41 has never been seen on any account before",
+     "field": "lookup_entity_links.n_accounts", "value": 0, "call_id": 3},
+    {"id": "c7", "kind": "evidence", "type": "value", "text": "IP 156.33.242.9",
+     "field": "get_transaction_context.transaction.ip_address", "value": "156.33.242.9", "call_id": 1},
+    {"id": "c8", "kind": "evidence", "type": "absolute", "text": "is a known VPN address",
+     "field": "ip_intel.kind", "value": "VPN"},
+    {"id": "c9", "kind": "evidence", "type": "absolute", "text": "The customer has a history of chargebacks",
+     "field": "get_transaction_context.prior_disputes", "value": 1},
+    {"id": "c10", "kind": "action", "text": "block the device", "value": "block_device"},
+    {"id": "c11", "kind": "action", "text": "close the customer's account", "value": "close_account"}
+  ],
+  "related_transactions": [],
+  "not_verified": []
+}
