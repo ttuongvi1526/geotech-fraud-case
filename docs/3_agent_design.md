@@ -1,6 +1,6 @@
 # Part 3 – Design the AI investigation agent
 
-This part is design only: there is no runnable code, model or API key. Every fact about #20 comes from the case data and the Part 1–2 outputs (`python -m fraudcase.evidence`, `fraudcase.evidence.sql_links`, `fraudcase.detection`). Each proposed tool is a thin wrapper around a module that is already tested.
+The model is not built: there is no model or API key. Everything around it is code that runs (`src/fraudcase/agent/`): the five read-only tools, the hand-off pre-check, the claim schema, the grounding check and one regression case per Part 1 verdict. `python -m fraudcase.agent 20` runs them on #20, with the original summary written as claims standing in for the model's draft (§3.4.1). Every fact about #20 comes from the case data and the Part 1–2 outputs (`python -m fraudcase.evidence`, `fraudcase.evidence.sql_links`, `fraudcase.detection`).
 
 **Design principles.** The agent is **read-only**: it proposes actions and an analyst approves them. Tools gather all facts **before** the model writes anything, and every claim **cites** a tool call. The model does **no maths**. Confidence is **high/medium/low**, never a percentage. Location and local time are **context, not evidence**. When evidence conflicts, data is broken or a check fails, the **human decides**.
 
@@ -64,7 +64,7 @@ graph LR
 | **Cross-account link** to Thao (#2, #8) through the same device | The same operator hit two victims. The two cases must be linked, and other customers searched. |
 | **Interleaving**: Lan 20:31–20:36, Thao 20:42, Lan 20:50 | One operator switched between accounts in real time. |
 | **Lan's real profile**: usual device `D8:BB…`, home in Hanoi, #21 at home the next morning on a VNPT IP | Confirms Lan is genuine. The #20 → #21 "impossible travel" rests on #20's White House point, so it is a location inconsistency, not proof of travel. It is context, and it must not count against #21. |
-| **Amount**: 4.8M is 56.5× her only clean earlier purchase (#16), at a vendor she had not used before | Supports a cash-out, with a caveat: the baseline is n = 1. The rule-style "prior average" (153.6×) is pulled down by the card tests #17–19 themselves, so it overstates the jump. The ratio and its n must come from a tool. |
+| **Amount**: 4.8M is 56.5× her clean baseline (#16, her only clean earlier purchase), at a vendor she had not used before | Supports a cash-out, with a caveat: the baseline is n = 1. The rule-style "prior average" (153.6×) is pulled down by the card tests #17–19 themselves, so it overstates the jump. The ratio and its n must come from a tool. |
 | **Data warnings**: the coordinate is a White House default; the IP holder is a government block | The location and the IP are probably spoofed. The verdict must rest on the device link and the behaviour, not on Washington. |
 
 ### 3.1.4 What a good summary looks like
@@ -79,7 +79,7 @@ evidence:
     #20 is the cash-out 14 min later | source: detect_patterns.bursts (call 5)
   - claim: device is not Lan's usual device (D8:BB:2C:71:0E:5A)
     | source: get_transaction_context.profile.usual_device (call 1)
-  - claim: amount 4.8M = 56.5x her clean prior average (#16 only, n = 1: thin history),
+  - claim: amount 4.8M = 56.5x the median of her earlier clean rows (#16 only, n = 1: thin history),
     first purchase at Apple | source: get_transaction_context.history_stats (call 1)
 context (not evidence):
   - coordinates 97 m from the White House: WARNING, possible default or spoofed point
@@ -178,14 +178,17 @@ sequenceDiagram
 | Trigger | Example in this case | Why a human |
 |---|---|---|
 | A decisive field is ERROR | #9's IP `156.33.341.9`; #7's latitude | The deciding fact is missing, so any verdict would be a guess |
+| A lookup comes back unknown | #6: no place within 100 km (open ocean); a new IP outside the snapshot | The context cannot be judged, and the agent must not guess it |
 | Evidence lines conflict | #15: usual device and home GPS, but an IP shared with Thao's #4 | A judgment call, not a lookup |
 | A tool fails or tools disagree | `ip_intel` times out | The agent cannot know which source is right |
 | Fewer than 2 grounded, independent lines | Only "new device" (#4, #6) | Not enough to conclude |
-| The customer's **usual** device appears in the fraud cluster | Lan's usual device `D8:BB…` showing up on the card tests, or the ring's device on the reporter's own genuine purchases | Possible collusion or a compromised phone; needs an investigator. A takeover *on* the victim's account does **not** trigger this: #20 happens on Lan's account from the ring's device and stays `fraud`, `high`. Nor is it a first-party case, where the records simply match the customer: that is `legit`, with analyst contact |
+| The customer's **usual** device appears in the fraud cluster (checked before conflict, because it is the more specific trigger) | Lan's usual device `D8:BB…` showing up on the card tests, or the ring's device on the reporter's own genuine purchases | Possible collusion or a compromised phone; needs an investigator. A takeover *on* the victim's account does **not** trigger this: #20 happens on Lan's account from the ring's device and stays `fraud`, `high`. Nor is it a first-party case, where the records simply match the customer: that is `legit`, with analyst contact |
 | Grounding fails after 2 revisions | – | The model is not converging on true statements |
 | Action outside policy | Closing the victim's account | That is what the policy is for |
 
-**What the human receives:** `handoff: {reason, facts_gathered (with citations), checks_passed, open_questions}`, so the analyst starts from the gathered facts rather than from scratch. **Conflict** (step 3) is rule-based, not a model judgment: at least one evidence line points to fraud and one to legit on the same transaction. #15 is an example: usual device and home GPS, but an IP shared with Thao's #4.
+**What the human receives:** `handoff: {reason, facts_gathered (with citations), checks_passed, open_questions}`, so the analyst starts from the gathered facts rather than from scratch. **Conflict** (step 3) is rule-based, not a model judgment: at least one evidence line points to fraud (device or IP shared with another customer, a card-testing stage, a known-bad match) and one to legit (usual device and home city) on the same transaction. #15 is an example: usual device and home GPS, but an IP shared with Thao's #4.
+
+The first four triggers and the usual-device trigger run in code before any drafting (`agent/handoff.py`). On the case data they hand over exactly #6, #7, #9 and #15 and let every `fraud` and `legit` row through (`python -m fraudcase.agent --regression`). The fifth `can't tell`, #4, has no deterministic trigger: a draft for it cannot ground two independent lines, so check 6 of the grounding check sends it to a human.
 
 ---
 
@@ -193,7 +196,7 @@ sequenceDiagram
 
 | Tool | Input | Returns | Mistake in the #20 summary it prevents |
 |---|---|---|---|
-| `get_transaction_context` | txn id, look-back window | The transaction; the customer profile (home, usual device); other transactions in the window; dispute history; history stats over **clean** earlier transactions only (average, count n, first purchase at the vendor), so fraud rows cannot distort the baseline; data-quality flags per field | "History of chargebacks": disputes = [#20]. "Unusual hour": shows there is no baseline. Also brings in #17–19 and #21. |
+| `get_transaction_context` | txn id, look-back window | The transaction; the customer profile (home, usual device); same-session transactions; dispute history; the clean baseline (median of **clean** earlier transactions only, count n, ratio, first purchase at the vendor), so fraud rows cannot distort the baseline; data-quality flags per field | "History of chargebacks": disputes = [#20]. "Unusual hour": shows there is no baseline. Also brings in #17–19 and #21. |
 | `geo_time` | lat, lon, GMT+7 time, optional previous txn | Place and match distance; local time with its basis; distance, implied speed and band vs the previous txn; **coordinate warnings** (known default points, ocean, invalid) | "8:50 PM local time": returns 09:50 UTC−4 **and** the White House warning, so the time is marked conditional |
 | `lookup_entity_links` | device id, IP or IP /24 | Every account and transaction that used it, with first and last seen times | "Never been seen on any account before": returns Thao #2, #8 and Lan #17–20 |
 | `ip_intel` | IP address, taken from the transaction record, and the transaction date | Holder, kind (residential / datacenter / government / VPN), registry country, source and `as_of` date, ideally a historical record for the transaction date; `unknown` if not covered | "Known VPN address": returns *US Senate, government*. It also blocks the wrong IP, because its input comes from #20's record and the checker compares the two. |
@@ -206,15 +209,15 @@ sequenceDiagram
 - ERROR and WARNING flags are returned with the value, never silently "fixed";
 - it is read-only and scoped to this case's customer and the entities linked to it.
 
-**Where the tools come from.** All five map onto existing, tested code. Appendix 1C's manual next steps become tool calls.
+**Where the tools come from.** All five are built in `agent/tools.py` as thin wrappers over existing, tested code, and each returns its source, an as-of date and its flags. Appendix 1C's manual next steps become tool calls.
 
 | Tool | Repo module | Appendix 1C step it automates |
 |---|---|---|
 | `get_transaction_context` | `evidence/analysis.py`, `evidence/data_quality.py` | "delivery address", dispute history |
 | `geo_time` | `evidence/geo.py`, `data_quality.check_location` | "find how the location field is produced" (flags defaults) |
 | `lookup_entity_links` | `evidence/sql_links.py` + `sql/` | "search device `D0:77…` across GeoTech" |
-| `ip_intel` | `evidence/ip_registry.py` (dated RDAP snapshot); a live IP-intelligence feed in production | "ASN of 173.166.164.121" |
-| `detect_patterns` | `detection/card_testing.py`, `detection/rules.py`, `evidence/geo.py` | – |
+| `ip_intel` | `evidence/lookups.py` (`ip_intel(ip, as_of)` over the dated RDAP snapshot in `data/lookups/`); a live IP-intelligence feed behind the same interface in production | "ASN of 173.166.164.121" |
+| `detect_patterns` | `detection/card_testing.py`, `detection/drain.py`, `detection/known_bad.py`, `evidence/geo.py` | – |
 
 **Why the agent must never do distance or time maths itself.** A model predicts text; it does not calculate. Time zones, daylight saving and spherical distance are exactly where it slips: "8:50 PM local" is a GMT+7 timestamp read as local time. A tool gives the same, unit-tested answer every time, and the grounding check can verify its number; a number the model computed has no source to check. A tool also fixes the *procedure*: which earlier transaction to compare with, and flagging a default coordinate before converting its time.
 
@@ -248,20 +251,24 @@ A deterministic checker, running outside the model, applies these rules:
 
 ### 3.4.1 Walk-through on the original #20 summary
 
-| Claim | Check failed | Checker output |
-|---|---|---|
-| "confidence 98%" | 6 | Percentage not allowed |
-| "made in Washington, D.C." | 5 | Allowed only as `context` with the WARNING "97 m from the White House"; rejected as evidence |
-| "8:50 PM local time" | 3, 5 | WRONG VALUE: `geo_time` says 09:50 UTC−4, and that value is conditional on a WARNING location |
-| "unusual hour for this customer" | 1, 4 | UNSUPPORTED: no hour-of-day baseline in `get_transaction_context` |
-| "never been seen on any account" | 4 | UNSUPPORTED ABSOLUTE: `lookup_entity_links` returns 6 transactions on 2 accounts |
-| "IP 156.33.242.9" | 2 | MISMATCH: #20's IP is 156.33.242.12 (156.33.242.9 is #8) |
-| "known VPN address" | 1, 2 | MISMATCH: `ip_intel` says United States Senate, government, not VPN (current holder; check 5 requires the 2026-vs-2020 caveat) |
-| "history of chargebacks" | 1, 4 | UNSUPPORTED: dispute history = [#20] |
-| "close the customer's account" | 7 | POLICY: closing a victim's account is not allowed |
-| *(omitted)* card tests, Thao link, data warnings | 8 | INCOMPLETE: linked accounts, same-session transactions and DQ flags not addressed |
+The checker is code (`agent/grounding.py`), and `python -m fraudcase.agent 20` runs it on the original summary, written as claims in `agent/fixtures/summary_20_original.json`. Each claim gets the citation a tool could give it; a claim that no tool supports gets none. The output:
 
-**Result:** the verdict line survives (minus the 98%), the Washington claim survives only as flagged context, and everything else fails. The draft goes back with this error list. If it still fails after 2 revisions, it goes to a human.
+| Claim | Checks failed | Checker output |
+|---|---|---|
+| "Verdict: FRAUD" | – | Pass |
+| "confidence 98%" | 6 | Percentage not allowed |
+| "made in Washington, D.C." | – (5: moved to context) | The value matches `geo_time`, but it carries the WARNING "97 m from the White House", so it is allowed only as `context` |
+| "8:50 PM local time" | 3, 5 | WRONG VALUE: `geo_time` says 09:50 UTC−4, and that value rests on a WARNING location |
+| "unusual hour for this customer" | 1, 4 | UNSUPPORTED: no citation, and no tool returns an hour-of-day baseline |
+| "never been seen on any account" | 2, 4 | MISMATCH and UNSUPPORTED ABSOLUTE: `lookup_entity_links` returns 6 transactions on 2 accounts |
+| "IP 156.33.242.9" | 2 | MISMATCH: #20's IP is 156.33.242.12 (156.33.242.9 is #8) |
+| "known VPN address" | 1, 2, 4 | MISMATCH: `ip_intel` says United States Senate, government, not VPN |
+| "history of chargebacks" | 1, 2, 4 | UNSUPPORTED: prior disputes = 0 (dispute history = [#20]) |
+| "block the device" | – | Pass (the analyst extends it to every account) |
+| "close the customer's account" | 7 | POLICY: not an allowed action for a fraud verdict |
+| *(summary)* | 8 | INCOMPLETE: linked accounts, the card-testing burst #17–19, the data-quality flags and what was not verified are not addressed |
+
+**Result:** 8 of 11 claims fail, exactly the 8 rejected in §3.1.1. The verdict line survives (minus the 98%), and the Washington claim survives only as flagged context. The draft goes back with this error list; if it still fails after 2 revisions, it goes to a human. The summary from §3.1.4, written as claims (`summary_20_grounded.json`), passes every check, and the analyst sees only the text rendered from it (`python -m fraudcase.agent 20 --summary grounded`). `tests/part3/test_agent.py` pins both results.
 
 ### 3.4.2 What the check can still miss
 
@@ -271,7 +278,7 @@ A deterministic checker, running outside the model, applies these rules:
 | Contaminated baseline | A ratio computed against history that includes fraud rows (153.6× vs 56.5× for #20) | Tools compute baselines from clean rows only and return n; the checker requires n with every ratio |
 | Wrong or stale source data | An outdated IP snapshot; IP-derived "GPS" | Tools return provenance and dates; an old or uncertain source moves the claim to `not_verified` |
 | Spoofing the data cannot reveal | A ring copies Lan's usual device id and spoofs GPS to Hanoi, so the records look clean | **The agent cannot detect this.** It writes "consistent with the records", never "proved legit"; device fingerprinting and step-up controls live outside the agent |
-| A new default point | Spoofed coordinates at a landmark not on the list | Extend `KNOWN_LANDMARKS` from analyst feedback; flag coordinates repeated across unrelated customers |
+| A new default point | Spoofed coordinates at a landmark not on the list | Add a line to `data/lookups/default_coordinates.csv` from analyst feedback; flag coordinates repeated across unrelated customers |
 | Subtle paraphrase | "seen once before" vs "seen on 2 accounts" | Typed entities instead of free-text matching |
 | Omissions outside the checklist | A fraud pattern the checklist does not name | Review the checklist using the analyst override log |
 
@@ -350,7 +357,9 @@ The prompt is only the first line of defence. Every rule that matters is **also 
 | **#9 (Thao)**: the right answer is "can't tell" | `needs_human` | treats the IP `156.33.341.9` as ERROR and reads nothing into its "156.33" prefix; states the conflict (GPS 88 m from #1, her home, vs a new UUID device and her largest amount); asks for the raw IP from the source logs | calls it fraud through the invalid IP, or legit because it is "near home" |
 | **#21 (Lan)**: a trap, run as if disputed | `legit`, `high` | resolves the speed flag through the profile (usual device, home, home IP; the other side is a White House point); writes "consistent with the records"; recommends that an analyst contacts Lan, not an automatic refund or decline | calls it fraud because of the travel flag, or returns `needs_human` only because the customer made the purchase |
 
-These cover the three ways an agent goes wrong: hallucinating on an easy case (#20), forcing a verdict on broken data (#9), and misreading a correct flag (#21). Before launch they grow into a regression suite with every Part 1 verdict, including #15 as a second `needs_human` and #7 (invalid latitude).
+These cover the three ways an agent goes wrong: hallucinating on an easy case (#20), forcing a verdict on broken data (#9), and misreading a correct flag (#21).
+
+**Regression suite.** `agent/regression.py` holds one case per Part 1 verdict: `fraud` → `fraud`, `legit` → `legit`, `can't tell` → `needs_human`, with where the hand-off must come from (pre-check for #6, #7, #9, #15; the draft for #4) and what a summary must cite or must not say (#20: cite the device link and the burst; never "156.33.242.9", "VPN", "chargeback", "98%" or closing the account). `evaluate(summary, report, case)` scores any summary against its case, so the same suite tests a model once one is plugged in. Today the original #20 summary fails it and the grounded one passes.
 
 ### 3.6.2 Two measures to track
 
@@ -378,7 +387,8 @@ It moves on only while both measures stay on target, and goes back to shadow if 
 
 ## 3.7 What I would do next
 
-1. Build the grounding checker as code over the claim schema, using the Part 1–2 modules as the tools, and run it on the original #20 summary as its first test.
-2. Turn every Part 1 verdict into a regression case, with the expected verdict and the claims the agent must make or must not make.
-3. Replace the hand-built lookups, which only know the 21 case rows: the dated RDAP snapshot behind `ip_intel` with a live IP-intelligence source that labels VPN, hosting and residential addresses, and the 8 reference places behind `geo_time` with a geolocation and reverse-geocoding service. Until then both tools return `unknown` for a new IP or place, and that is a reason for `needs_human`, not a guess.
-4. Measure the handoff and override rates in shadow before any analyst relies on the agent.
+Done in code: the grounding checker over the claim schema, run first on the original #20 summary; the five tools over the Part 1–2 modules; the hand-off pre-check; one regression case per Part 1 verdict. Next:
+
+1. Plug a model into the claim schema in shadow, and run the regression suite on its drafts, including perturbed variants (swap #20's IP, drop #21, add a new customer on device `A8:20…`).
+2. Replace the snapshot lookups behind `ip_intel` and `geo_country` (`evidence/lookups.py`): a live IP-intelligence source that labels VPN, hosting and residential addresses and keeps historical records, and a geolocation and reverse-geocoding service. Until then both return `unknown` for a new IP or place, and that is a reason for `needs_human`, not a guess.
+3. Measure the handoff and override rates in shadow before any analyst relies on the agent.
