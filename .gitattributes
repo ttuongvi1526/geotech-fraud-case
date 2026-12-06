@@ -1,0 +1,2 @@
+# Store every text file with LF line endings (Windows checkouts may still convert on disk).
+* text=auto eol=lf
