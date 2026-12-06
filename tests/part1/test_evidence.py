@@ -272,7 +272,7 @@ def test_ip_holder_section_states_the_snapshot_is_not_the_transaction_date(tmp_p
     assert "current holders, may differ from the transaction dates" in header
 
 
-# ---------------------------------------------------------------- lookups outside the case data (review N-2)
+# ---------------------------------------------------------------- lookups outside the case data
 
 BANGKOK_ROWS = [
     "22,Minh,2020-09-21 10:00,300000,Grab,13.7563,100.5018,1.46.10.20,3C:22:FB:10:4A:91",

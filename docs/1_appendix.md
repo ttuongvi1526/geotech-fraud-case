@@ -31,7 +31,7 @@ Supporting tables for [`1_evidence_analysis.md`](1_evidence_analysis.md). Same n
 ## Appendix 1B – Place and local-time estimates (context, not evidence)
 
 **How they are derived** (`geo.estimate_place`, `geo.estimate_local_time`):
-1. Match the coordinate to the nearest entry in a hand-built list of reference places, within 100 km (`place_match_km` in the CSV).
+1. Match the coordinate to the nearest entry in the list of reference places in `data/lookups/reference_places.csv`, within 100 km (`place_match_km` in the CSV).
 2. Treat the recorded time as fixed GMT+7.
 3. Convert it to that place's IANA time zone, which handles DST.
 4. If no place matches, show solar time (UTC + lon/15) instead.

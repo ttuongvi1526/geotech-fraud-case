@@ -115,7 +115,19 @@ They are not used to decide any verdict. The location field's source is unknown 
 | can't tell (5) | #4, 6 (no direct cluster link; Thao's complaint is general) · #7, 9 (decisive field is an ERROR) · #15 (IP shared with #4) |
 | legit (7) | #1, 11, 12, 13, 14, 16, 21 |
 
-**If the 156.33.x range is set aside** (for example, if a GeoTech-wide search finds it on many unrelated customers), #5 loses its only link and drops to `can't tell`. #3 and #10 would rest on a device seen only on Thao's account, their distance from home and her general complaint, with no tie to Lan's case; by the rules above they also drop to `can't tell`. #2, #8 and #17–20 do not move. That search is therefore the first check on the cluster (Appendix 1C).
+### What each verdict depends on
+
+Each row sets one assumption aside and lists the verdicts that would change. The rest stay as they are.
+
+| If … | Verdicts that change | Why |
+|---|---|---|
+| **the 156.33.x range is set aside** (a GeoTech-wide search finds it on many unrelated customers) | #3, #5, #10: fraud → `can't tell` | #5's only link is the range. #3 and #10 would rest on a device seen only on Thao's account, their distance from home and her general complaint, with no tie to Lan's case. #2, #8 and #17–20 do not move: they stand on device `A8:20…` and the card tests. |
+| **the Washington GPS is real**, not a default point | None | The verdicts stand on the device, the range and the card tests, not on location. The #2 → #3 pair would become real impossible travel (line C), which supports #3 but cannot make a fraud verdict alone. #21 stays `legit`: the other side of its pair is the ring's device. |
+| **"home" means within 100 km**, not 50 | None | Every row with a valid location is either within 1 km of the home centre or more than 1,000 km away, so no row changes side. |
+| **Thao says which devices are hers** | Claims `D0:77…`, `00:9D…`, `8631…` or `E892…`: that row (#4, #6, #7 or #9) → `legit`. Claims `A8:20…` or `BC:3D…`: #2, #8 or #3, #10 → investigation, not `legit` | A one-off device she owns explains the row. A device that is also on Lan's fraud would tie Thao to the ring: the first-party hypothesis in §1.5. If she disowns the four one-off devices, they gain a specific report but no link, so they stay `can't tell` until a device search finds them elsewhere. |
+| **173.166.164.121 is on Minh's company VPN egress list** | #15 → `legit` | The conflict on #15 disappears. #4 stays `can't tell`, but the ring then used that company's network, which is a new lead. |
+
+The range search is therefore the first check on the cluster (Appendix 1C), and the question to Thao is "which devices have you used since September 2".
 
 Thao lost 12.5M fraud and has 14.7M unresolved, out of 28.2M. Lan lost 4.84M but **disputed only 4.8M**: the card tests #17–19 were not reported.
 
@@ -159,9 +171,9 @@ The process lacks a verification step (call or OTP) before a hard freeze.
 - "Previous transaction" for distance and speed means the customer's previous transaction **with a valid location**. A row whose location is an ERROR (#7) gets no distance or speed, and the next row (#8) is compared with the last valid one (#6), so an invalid value never enters the distance maths.
 - Speed bands: ≤150 km/h plausible on the ground, ≤1,000 km/h plausible by air, above that impossible. These apply to the straight-line lower bound.
 - Amount flag: ≥3× the median of the customer's **earlier clean-profile** transactions (usual device, home city, no data issue), plus "largest amount so far". Both use only the past, so screening never looks ahead and matches the clean baseline of Parts 2–3 (#20: 56.5×). The history is thin (n = 1 for Thao and Lan), so the report prints n with every ratio.
-- The IP registry (9 blocks), the reference places (8) and the known default coordinates (the White House only) are hand-built for these 21 rows. A new IP or place comes back `unknown` with the reason, never a guess, and both reports print a coverage section. Production would use an IP-intelligence feed (holder, type, VPN / hosting flags, historical records) and a geolocation / reverse-geocoding service.
+- The IP registry (9 blocks), the reference places (8) and the known default coordinates (the White House and two country centroids) were built for these 21 rows. They are CSV files in `data/lookups/`, read through two small interfaces (`ip_intel(ip, as_of)` and `geo_country(lat, lon)` in `evidence/lookups.py`). A new IP or place comes back `unknown` with the reason, never a guess, and both reports print a coverage section; adding one line to a CSV covers it (README). Production would put an IP-intelligence feed (holder, type, VPN / hosting flags, historical records) and a geolocation / reverse-geocoding service behind the same interfaces.
 - IP range: /24, because a /16 is too broad.
 - Device IDs are trimmed and upper-cased.
-- IP holders come from an RDAP registry snapshot (2026-12-05) stored in the code. They are current holders, not necessarily the holders in September 2020; a historical WHOIS source would be needed to confirm them. The registry country is where the block is registered, a coarse proxy for location: a CDN or VPN exit is used far from where it is registered. No commercial IP geolocation is used.
+- IP holders come from an RDAP registry snapshot (2026-12-05) stored in `data/lookups/ip_registry.csv`. They are current holders, not necessarily the holders in September 2020; a historical WHOIS source would be needed to confirm them. The registry country is where the block is registered, a coarse proxy for location: a CDN or VPN exit is used far from where it is registered. No commercial IP geolocation is used.
 - Labels are inferred. Only #20 is disputed.
 - The location field is read as reported. If it turns out to be IP-geocoded, location-based context (including #9's "near home") weakens.
