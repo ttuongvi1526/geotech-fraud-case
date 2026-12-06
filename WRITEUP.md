@@ -1,34 +1,32 @@
 # GeoTech account takeover – write-up
 
-Every number comes from the repository's code ([README](README.md)), and the full reasoning is in the [evidence analysis](docs/1_evidence_analysis.md), the [detection design](docs/2_detection_design.md) and the [agent design](docs/3_agent_design.md), with the Part 1 verdict table in the [appendix](docs/1_appendix.md).
+Every number comes from the code ([README](README.md)); full reasoning: [evidence](docs/1_evidence_analysis.md) and [appendix](docs/1_appendix.md), [detection](docs/2_detection_design.md), [agent](docs/3_agent_design.md).
 
 ## Part 1 – Read the evidence
 
-**Data quality comes first.** An **ERROR** value cannot be true, so it is removed from evidence, distance maths and links, in both Python and SQL. A **WARNING** value is odd but possible, so I keep it as context only.
+**Data quality first.** An **ERROR** value cannot be true and is removed from evidence, distances and links (Python and SQL). A **WARNING** value is odd but possible: context only.
 
 | Value | Class | Effect |
 |---|---|---|
-| #7 latitude −92.25 | ERROR | No location remains, so the row is `can't tell` |
-| #9 IP 156.33.**341**.9 | ERROR | I do not read its "156.33" prefix as a link to the ring, so it is `can't tell` |
-| #3, 5, 8, 17–20 at 38.8977, −77.0365 | WARNING | 2–104 m from the **White House**, which is likely a default or spoofed point |
+| #7 latitude −92.25 | ERROR | No location remains: `can't tell` |
+| #9 IP 156.33.**341**.9 | ERROR | Its "156.33" prefix is not read as a ring link: `can't tell` |
+| #3, 5, 8, 17–20 at 38.8977, −77.0365 | WARNING | 2–104 m from the **White House**: likely a default or spoofed point |
 
-The ring's IPs belong to the **US Senate** and Amazon CloudFront, so "Washington" looks fabricated and no verdict depends on it. #6, in the open ocean, is an anomaly to check rather than a confirmed error.
+The ring's IPs belong to the **US Senate** and Amazon CloudFront, so "Washington" looks fabricated. #6, in the open ocean, is an anomaly to check. IP holders and GPS countries come from lookups built for these 21 rows: a new IP or place returns `unknown`, so production needs an IP-intelligence feed and a geolocation service.
 
-**Verdicts.** Each verdict weighs five independent lines of evidence: a link to the attack infrastructure (A), a deviation from the customer's profile (B), impossible travel between valid locations (C), behaviour (D) and the customer's report (E). A `fraud` verdict needs line A or D. Confidence is High, Medium or Low, because no labelled outcomes exist to support a percentage.
+**Verdicts** weigh five lines: infrastructure link (A), profile deviation (B), impossible travel between valid locations (C), behaviour (D), customer report (E). `fraud` needs A or D. Confidence is High/Medium/Low: no labels support a percentage.
 
 | Verdict | Rows | Main reason |
 |---|---|---|
-| fraud | #2, 3, 5, 8, 10, 17–20 | Shared devices `A8:20…` and `BC:3D…`; card tests, then a cash-out |
+| fraud | #2, 8, 17–20 (High) · #3, 5, 10 (Medium) | Device `A8:20…`, card tests, then a cash-out · the Senate range 156.33.241.x only |
 | can't tell | #4, 6 · #7, 9 · #15 | No link · decisive ERROR · IP shared with #4 |
 | legit | #1, 11–14, 16, 21 | Usual device; Minh's trip fits a flight; #21 is Lan at home |
 
-Every impossible-speed pair has a White House point on one side, so the pairs show inconsistent records rather than travel, and the flag on #21 is a false positive.
+#3, #5 and #10 reach the ring only through the Senate range. A fake value repeated across sessions (including #2, on the ring's device) still marks one operator's tooling; if a GeoTech-wide search finds the range on unrelated customers, all three drop to `can't tell`. Every impossible-speed pair has a White House point on one side, so it shows inconsistent records, not travel: #21's flag is a false positive.
 
-**Connections.** The strong link is device `A8:20…`. On Sep 19 it switched from Lan to Thao and back to Lan within 19 minutes, which means one operator ran both accounts. The only link to Minh is weak: Thao's #4 and Minh's #15 share one Comcast business IP, and it is not his VPN.
+**Connections.** The strong link is device `A8:20…` (`shared_devices.sql`): on Sep 19 it switched from Lan to Thao and back within 19 minutes, so one operator ran both accounts. Minh's link is weak: #4 and #15 share a Comcast business IP. It is not the VPN seen on his trip, but could be his company's VPN exit; unknown until GeoTech has the egress list.
 
-**Was the bank right to freeze Minh's card?** Not in the way it did. Checking him was reasonable, but freezing a known traveller's card without a call or an OTP was too blunt, and meanwhile Thao's account kept being charged until Sep 25.
-
-**Code behind these answers.** `data_quality.py` flags invalid values, `geo.py` computes the distance and implied speed from each customer's previous valid transaction, and the SQL query `shared_devices.sql` is what surfaces device `A8:20…` on both Thao and Lan.
+**Was the freeze right?** Not as done. Checking Minh was reasonable; freezing a known traveller's card without a call or OTP was too blunt, while Thao's account kept being charged until Sep 25.
 
 ## Part 2 – Detection design
 
@@ -39,30 +37,29 @@ The base rate is 0.4%, and analysts can review 300 transactions a day.
 | A: IP country ≠ GPS country | 10% | 75% | 5.0× | 15% |
 | B: new device + new vendor + > 3× avg | 36% | 45% | 0.8× | 45% |
 
-Since 150 + 90 > 200, at least 40 frauds are caught by both rules. A's flags outside B are therefore only 4.3–8.5% fraud. Adding 50 of them to B's queue raises the catch from 90 to only 92–94 frauds a day.
+Since 150 + 90 > 200, at least 40 frauds are caught by both, so A-only flags are 4.3–8.5% fraud: 50 of them in B's queue lift the catch from 90 to only 92–94 a day.
 
-**Decision: B goes into the review queue, and A runs in shadow.** A can later trigger an OTP step-up, but only together with a new device and a second anomaly. That step-up goes live only after 14 shadow days, with at least 20% precision and at most 500 step-ups a day. The case data shows the limits of both rules: A misses Lan's fraud, because the Senate IP and the White House GPS both say "US". B misses Thao's fraud, because each fraudulent charge raises the average it compares against.
+**Decision: B goes into the review queue; A runs in shadow.** A can later trigger an OTP step-up, only with a new device and a second anomaly, after 14 shadow days at ≥ 20% precision and ≤ 500 step-ups a day. In the case data A misses Lan's fraud (Senate IP and White House GPS both say "US"). B misses Thao's because the ring kept each charge at or below 3× her one clean purchase (2.0–3.0×); a cleaner average would only flag the undecided #6, #7, #9, so cumulative new-device spend and device churn are the fix.
 
-The decision could change with the true overlap between A and B, the money value of each fraud, the cost of each action, whether A can be ranked by risk, how much daily volume varies, and how the GPS field is produced.
+It could change with the true A–B overlap, money per fraud, action costs, whether A can be ranked, volume swings, and how GPS is produced.
 
-**Labels from customer reports mislead.** Lan disputed only 1 of her 5 fraud charges, so "200 a day" is a floor. Customers notice large charges more, which flatters B, and Minh's silence does not prove he is legit.
+**Report-based labels mislead.** Lan disputed 1 of her 4 fraud charges, so "200 a day" is a floor; customers notice large charges, which flatters B; Minh's silence does not prove he is legit.
 
-**New signal: card testing** (a Python function in `card_testing.py`). Three or more charges of up to 50k within 10 minutes, on a device that is not the customer's usual one, raise an **early warning**. A charge of at least 1M within the next 30 minutes is the **cash-out**. On the case data, the warning fires at #19, **14 minutes before** the 4.8M charge #20. Neither A nor B can see this pattern: B ignores small amounts, and A judges one transaction at a time. The signal could flag an honest customer topping up games on a new phone, so it triggers a step-up rather than a block. A ring could adapt by spreading its tests over hours or across cards. A 24-hour window per device and a cross-account version of the signal counter that.
+**New signal: card testing** (`card_testing.py`). Three or more charges ≤ 50k within 10 minutes on a non-usual device raise an **early warning**; ≥ 1M within the next 30 minutes is the **cash-out**. The warning fires at #19, **14 minutes before** the 4.8M #20. B ignores small amounts and A judges one transaction at a time. Honest game top-ups on a new phone could trip it, so it steps up rather than blocks; tests spread over hours or cards are countered by a 24-hour per-device window and a cross-account version.
 
 ## Part 3 – The AI investigation agent
 
-**Review of the #20 summary.** The verdict is right but the reasoning is wrong: 8 of its 11 claims fail. It also misses the card tests, the switching between accounts and Lan's genuine #21.
+**Review of the #20 summary.** Right verdict, wrong reasoning: 8 of 11 claims fail, and it misses the card tests, the account switching and Lan's genuine #21.
 
 | Claim | Ruling |
 |---|---|
 | FRAUD (98%) | **Accept the verdict, reject 98%**: nothing calibrates it, so use `high` |
-| Washington, D.C. | **Only as "the record says"**: the point is 97 m from the White House |
+| Washington, D.C. | **Only as "the record says"**: 97 m from the White House |
 | 8:50 PM local, "unusual hour" | **Reject**: 20:50 is GMT+7, i.e. 09:50 in DC if the GPS were real |
 | Device "never seen before" | **Reject, false**: Thao's #2 and #8 used it, #8 eight minutes earlier |
 | IP 156.33.242.9, "known VPN" | **Reject**: that is #8's IP (#20's is .12), held by the US Senate |
 | "History of chargebacks" | **Reject, fabricated**: #20 is Lan's only dispute |
-| Block the device | **Accept and extend**: block it on every account and link to Thao's case |
-| Close the account | **Reject, harmful**: Lan is the victim |
+| Block the device · close the account | **Accept and extend** to every account · **reject, harmful**: Lan is the victim |
 
 **Agent flow.**
 
@@ -80,9 +77,9 @@ flowchart LR
     P -- yes --> O(["Rendered summary;<br/>analyst approves"])
 ```
 
-The agent hands the case to a human when a decisive field is an ERROR (#9), when the evidence conflicts (#15), when a tool fails, when fewer than two lines of evidence are grounded, or when the customer's own device is part of the fraud. The hand-off includes the reason, the facts gathered, the checks passed and the open questions.
+It hands over when a decisive field is an ERROR (#9), evidence conflicts (#15), a tool fails, fewer than two lines are grounded, or the customer's **usual** device appears in the fraud cluster (fraud from another device on their account, as in #20, does not count), with the reason, facts, checks passed and open questions.
 
-**Tools.** Each tool wraps a tested module, is read-only, returns `unknown` instead of guessing, and dates its source. The model itself never does maths: it predicts text and slips on time zones and distances, while a tool returns the same checkable number every time.
+**Tools** wrap tested modules, are read-only, date their source and return `unknown` rather than guess. The model does no maths: it slips on time zones and distances, while a tool returns the same checkable number every time.
 
 | Tool (input) | Returns | Prevents |
 |---|---|---|
@@ -92,11 +89,11 @@ The agent hands the case to a human when a decisive field is an ERROR (#9), when
 | `ip_intel` (IP, date) | Holder, kind, as-of date | "Known VPN" |
 | `detect_patterns` (customer, txn) | Card tests, travel pairs | Missing #17–19 |
 
-**Grounding check.** The model writes its claims into a fixed schema. Code outside the model then checks that each claim cites a tool call, matches the tool's values, takes its numbers from a tool, supports any absolute word such as "never", and uses no ERROR value (and WARNING values only as context). It also checks the confidence rule, the action policy and completeness. The analyst sees only text rendered from claims that pass. On #20, the check catches all 8 bad claims. It can still miss true facts combined into wrong reasoning, stale sources, and spoofing that leaves the records looking clean.
+**Grounding check.** Claims go into a fixed schema; code checks each cites a tool call, matches its values, takes numbers from a tool, backs words like "never", and uses no ERROR value, plus confidence, action policy and completeness. Analysts see only text rendered from passing claims. On #20 it catches all 8 bad claims; it can still miss true facts in wrong reasoning, stale sources, and spoofing that leaves records clean.
 
-**System prompt.** The [full prompt](docs/3_agent_design.md#35-system-prompt--300-words) (289 words) fixes the output format: verdict, confidence, evidence with a tool citation, context, what was not verified, and the recommended action. It forbids inventing history, copying values between transactions, closing a victim's account and acting alone. It also lists the hand-off triggers above.
+**System prompt** ([full, 297 words](docs/3_agent_design.md#35-system-prompt--300-words)): fixed output (verdict, confidence, cited evidence, context, not verified, recommended action); no invented history, copied values, closing a victim's account or acting alone; the hand-off triggers above.
 
-**Trust it.** I would track the **unsupported-claim rate** on first drafts and the **analyst override rate**, with planted errors to show whether analysts are rubber-stamping. The test cases are:
+**Trust it.** Track the **unsupported-claim rate** on first drafts and the **analyst override rate**, with planted errors to catch rubber-stamping. Test cases:
 
 | Test case | Expected | Fails if the agent… |
 |---|---|---|
@@ -106,6 +103,6 @@ The agent hands the case to a human when a decisive field is an ERROR (#9), when
 
 ## Assumptions and AI use
 
-**Assumptions.** Times are GMT+7, "home" means within 50 km, and speeds above 1,000 km/h are impossible. IPs are linked by /24, IP holders are today's registry records, and only #20 is a confirmed label.
+**Assumptions.** Times are GMT+7; "home" is within 50 km; above 1,000 km/h is impossible; amount baselines use only earlier clean rows; IPs link by /24; IP holders are today's registry records; only #20 is a confirmed label.
 
-**How I used AI tools.** An AI assistant drafted code, tests and first analyses. I kept only what I could verify by running code, and I disagreed with it three times. It read meaning into #9's invalid IP and called #4 and #6 fraud on the strength of Thao's general complaint, but I kept all three as `can't tell`. It proposed an automatic OTP for every Rule A flag, which would burden over a thousand honest customers a day, so I narrowed A to a conditional tier that starts in shadow. It also took "Washington" as a fact, until the coordinates and the registry showed a default point and a government IP ([judgment notes](docs/judgment_notes.md)).
+**How I used AI tools.** An AI assistant drafted code, tests and first analyses; I kept only what I could verify by running code, and disagreed three times. It read meaning into #9's invalid IP and called #4 and #6 fraud from Thao's general complaint; I kept all three `can't tell`. It proposed an OTP for every Rule A flag, burdening over a thousand honest customers a day; I narrowed A to a shadow-first conditional tier. It took "Washington" as fact until the coordinates and registry showed a default point and a government IP ([judgment notes](docs/judgment_notes.md)).
